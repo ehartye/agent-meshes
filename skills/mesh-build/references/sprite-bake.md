@@ -172,11 +172,11 @@ options, byte for byte, as soon as it finishes.
 - **A failed entry.** A missing GLB, `CLIP_NOT_FOUND`, `BAKE_CELL_CLIPPED` and the other bake errors are recorded
   for that entry, which writes nothing; the rest still run and the command exits 1. Read `bakes[].error` in the
   summary, fix those entries and run the same command again.
-- **Resume.** An entry is skipped when its folder already holds the same bake: a manifest written by this plugin
-  version for a model with the same SHA-256 and the same options, with a sheet and atlas that still match the hashes
-  it records. Run the same command again after a time-out and it carries on where it stopped; change a model or an
-  option and only those entries bake. `--force` bakes everything. Do not write a resume of your own around it. After
-  a plugin update every entry bakes once more, because the manifest records the version.
+- **Resume.** An entry is skipped when its folder already holds the same bake: a manifest written in this format
+  for a model with the same SHA-256 and the same options, with a sheet and atlas that still match the hashes
+  it records. Run the same command again after a time-out and it carries on where it stopped; change the bake format,
+  a model or an option and only those entries bake, while unrelated plugin releases skip re-baking. `--force` bakes
+  everything. Do not write a resume of your own around it.
 - **Output.** One JSON line per finished entry on stderr (`bake`, `of`, `status`, `glb`, `clip`, `output`, `ms`,
   and `error` when it failed) and one summary line on stdout (`ok`, `total`, `baked`, `skipped`, `failed`, `ms`,
   `bakes`). In a shell with a time limit, run it in the background or run it again until `failed` is 0 and `baked`

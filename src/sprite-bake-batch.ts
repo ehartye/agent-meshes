@@ -5,7 +5,7 @@ import { chromium, type Browser } from 'playwright';
 import { browserLaunchOptions } from './browser.ts';
 import { errorDetails } from './errors.ts';
 import type { SpriteManifest } from './sprite-atlas.ts';
-import { bakeFingerprint, bakeSprites, manifestFingerprint, parseBakeOptions, pluginVersion, type BakeOptions, type BakeResult, type BakeSettings } from './sprite-bake.ts';
+import { bakeFingerprint, bakeSprites, manifestFingerprint, parseBakeOptions, type BakeOptions, type BakeResult, type BakeSettings } from './sprite-bake.ts';
 
 /**
  * Bake a list of models in one process and one browser: `bake-batch <list.json>`.
@@ -20,7 +20,7 @@ import { bakeFingerprint, bakeSprites, manifestFingerprint, parseBakeOptions, pl
  * nothing baked. After that the entries run in order and one that fails (a missing GLB or clip, a clipped cell) is
  * recorded and the rest still run.
  *
- * An entry is skipped when its output folder already holds this bake: the manifest there was written by this version for
+ * An entry is skipped when its output folder already holds this bake: the manifest there was written in this format for
  * a model with the same SHA-256 and the same options, and `sheet.png` and `atlas.json` still have the hashes it records
  * (with `contactSheet` or `viewer`, that file must also be there). So a run that was stopped part way is resumed by running
  * the same command again, and a run with nothing to do never starts the browser. `force` bakes every entry.
@@ -118,7 +118,7 @@ async function finished(output: string, fingerprint: string, settings: BakeSetti
 
 /** Bake every entry of a list file in one browser. See the module comment. */
 export async function bakeBatch(listPath: string, options: BakeBatchOptions = {}): Promise<BakeBatchResult> {
-  const started = Date.now(), planned = await readBakeList(listPath), version = await pluginVersion();
+  const started = Date.now(), planned = await readBakeList(listPath);
   const bakes: BakeBatchEntry[] = [];
   let browser: Browser | undefined;
   try {
@@ -126,7 +126,7 @@ export async function bakeBatch(listPath: string, options: BakeBatchOptions = {}
       const began = Date.now(), head = { index: plan.index, glb: plan.glb, clip: plan.settings.clip, output: plan.output };
       let entry: BakeBatchEntry;
       try {
-        const done = options.force ? null : await finished(plan.output, bakeFingerprint(plan.settings, sha256(await readFile(plan.glb)), version), plan.settings);
+        const done = options.force ? null : await finished(plan.output, bakeFingerprint(plan.settings, sha256(await readFile(plan.glb))), plan.settings);
         if (done) entry = { ...head, status: 'skipped', ms: Date.now() - began, sheetSha256: done.sheet.sha256, atlasSha256: done.atlas.sha256 };
         else {
           // The browser starts at the first entry that needs it, and is started again if it has gone away.

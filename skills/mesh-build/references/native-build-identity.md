@@ -120,8 +120,11 @@ reuse; the tree feature does not establish complete dynamic dependency closure.
 Run the build once with the intended toolchain and review both asset and receipt.
 `authoring.json.provenance.inputs` contains the entry and declared file digests;
 `provenance.toolchain` contains `agentMeshesVersion`, `helpersSha256` and the
-actual `blenderVersion`. Copy that reviewed toolchain object into
-`blender.toolchain`. Add a reviewed `sha256` to an input declaration when it is
+actual `blenderVersion`. Leave `blender.toolchain` unpinned in target `build.json`
+files by default so unrelated plugin updates do not force lockstep churn across
+consumer repositories; copy that reviewed toolchain object into `blender.toolchain`
+only when deliberately locking a project to one exact release. Add a reviewed
+`sha256` to an input declaration when it is
 meant to stay fixed, such as a donor mesh; leave editable project modules unpinned
 when you want their changing bytes recorded rather than rejected. A toolchain
 lock requires the Meshes version and helper digest; the Blender version pin is
@@ -211,9 +214,20 @@ With an incremental-capable build, opt in per asset:
 ```text
 mesh build build.json --if-changed
 mesh build build.json --force
+mesh build build.json --if-changed --cache-dir /path/to/external-cache
 ```
 
-These flags are available starting with 0.20.0. Default builds continue to run
+These flags are available starting with 0.20.0, and `--cache-dir <directory>` (or
+the `AGENT_MESHES_CACHE_DIR` environment variable fallback) is available starting
+with 0.51.0 on both `mesh build` and `mesh build-batch`. When configured, native
+cache files are stored per output under `<cacheDir>/<sha256(canonicalOutput).slice(0, 16)>`
+(lowercased on Windows), updates are written via temporary files and atomic rename
+after validation and ownership checks succeed, unretained history `.bin` files are
+pruned, overlap with `output` or the Blender runtime root is refused, and
+`<build-output>/` and `.agent-meshes-build.json` remain free of
+`.agent-meshes-blender-*` files. When neither `--cache-dir` nor
+`AGENT_MESHES_CACHE_DIR` is set, the existing in-output cache layout is used
+unchanged. Default builds continue to run
 Blender. `--force` regenerates and refreshes the incremental result; it does not
 silently keep the prior cached mesh. These flags currently support native
 `blender.script` configs, not workspace/refine or Unreal import/cook stages.
@@ -481,6 +495,17 @@ are from that release) or, for the bullets added after it, of 0.39.2 (cited by f
   ignore the cache and history files, build native assets only with `--if-changed`
   (`--force` to refresh) and never with a plain build, because the committed marker
   still lists the ignored files. The first build after a clone runs Blender once.
+- [documented] Starting in 0.51.0, passing `--cache-dir <directory>` (or setting
+  `AGENT_MESHES_CACHE_DIR`) on `mesh build` or `mesh build-batch` stores
+  `.agent-meshes-blender-*` files outside `<build-output>/` and omits them from
+  `.agent-meshes-build.json`, so committed build output stays free of cache entries
+  (`src/build-native-cache.ts`: `resolveExternalCache` and `commit`; `src/build.ts`:
+  `buildAsset`).
+- [general] For target repositories that consume built assets, prefer pure data
+  handoffs (`.glb` for 3D models, `sheet.png` and `atlas.json` for sprite bakes),
+  pass `--no-preview-page` (or `--no-preview`) on committed builds, use
+  `--cache-dir` or `AGENT_MESHES_CACHE_DIR` for incremental native builds, and
+  leave `blender.toolchain` unpinned in target `build.json` files by default.
 
 ```gitignore
 # Policy A: the "output" directory named in the build config

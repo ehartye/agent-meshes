@@ -32,7 +32,11 @@ it('names eight camera views, mirrors the opposites, and rejects an unknown name
 });
 
 it('bundles a standalone viewer runtime exposing a global mount function', async () => {
+  const pkgVersion = (JSON.parse(await readFile(resolve('package.json'), 'utf8')) as { version: string }).version;
   const code = await bundle();
+  const banner = code.split('\n', 1)[0];
+  expect(banner).toBe('/*! agent-meshes viewer | window.MeshViewer.mount(container, { glb }) */');
+  expect(banner).not.toContain(pkgVersion);
   expect(code.length).toBeGreaterThan(100000);
   expect(code).toMatch(/MeshViewer\s*=/);
   expect(code).toContain('mount');
@@ -78,7 +82,10 @@ it('writes the runtime to a file through the CLI', async () => {
   const result = JSON.parse(stdout);
   expect(result.output).toBe(output);
   expect(result.bytes).toBeGreaterThan(100000);
+  const pkgVersion = (JSON.parse(await readFile(resolve('package.json'), 'utf8')) as { version: string }).version;
   const code = await readFile(output, 'utf8');
   expect(code.startsWith('/*! agent-meshes viewer')).toBe(true);
+  expect(code.split('\n', 1)[0]).toBe('/*! agent-meshes viewer | window.MeshViewer.mount(container, { glb }) */');
+  expect(code.split('\n', 1)[0]).not.toContain(pkgVersion);
   expect(code).toMatch(/MeshViewer\s*=/);
 }, 90000);

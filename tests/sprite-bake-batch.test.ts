@@ -216,9 +216,11 @@ describe('a batch bake', () => {
     expect(await rerun(moved)).toEqual(['skipped', 'skipped', 'skipped']);
     await writeFile(join(root, 'models', 'changing.glb'), Buffer.from(await exportGLB(figure('short', 0.9))));
     expect(await rerun(moved)).toEqual(['baked', 'skipped', 'skipped']);
-    // A manifest from another version is not this bake.
+    // Changing pluginVersion alone keeps the bake fresh; changing the bake format triggers a re-bake.
     const manifestPath = join(root, copy.bakes[1].out, 'manifest.json');
     await writeFile(manifestPath, (await readFile(manifestPath, 'utf8')).replace(/"pluginVersion": "[^"]+"/, '"pluginVersion": "0.0.1"'));
+    expect(await rerun(moved)).toEqual(['skipped', 'skipped', 'skipped']);
+    await writeFile(manifestPath, (await readFile(manifestPath, 'utf8')).replace(/"format": "[^"]+"/, '"format": "agent-meshes/sprite-bake/2"'));
     expect(await rerun(moved)).toEqual(['skipped', 'baked', 'skipped']);
     expect(await rerun(moved, {}, { force: true })).toEqual(['baked', 'baked', 'baked']);
   }, 300_000);

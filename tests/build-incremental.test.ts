@@ -1,7 +1,11 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { mkdtempSync } from 'node:fs';
 import { cp, link, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
+import { promisify } from 'node:util';
 import { createProject, applyOperation } from '../src/core/model.ts';
 import { exportGLB } from '../src/export.ts';
 import { buildAsset } from '../src/build.ts';
@@ -483,4 +487,243 @@ it('enforces the byte budget without preventing oversize asset publication', asy
     expect(oversize.files).not.toContain(nativeCacheFiles[0]); expect(await readFile(join(f.output, 'model.glb'))).toEqual(Buffer.from(f.bytes));
     expect((await readdir(f.output)).some(name => name.startsWith('.agent-meshes-blender-'))).toBe(false);
   } finally { Object.defineProperty(nativeCacheLimits, 'bytes', { value: priorBudget, configurable: true }); }
+});
+
+const runCli = promisify(execFile);
+const normalizePath = (p: string) => process.platform === 'win32' ? p.toLowerCase() : p;
+const bucketFor = (cacheRoot: string, output: string) => join(cacheRoot, createHash('sha256').update(normalizePath(resolve(output))).digest('hex').slice(0, 16));
+
+it('stores native cache externally via cacheDir or AGENT_MESHES_CACHE_DIR, hits without EEXIST, and leaves output clean', async () => {
+  const f = await fixture();
+  const externalCache = await realpath(mkdtempSync(join(tmpdir(), 'mesh-ext-cache-'))); directories.push(externalCache);
+  const bucket = bucketFor(externalCache, f.output);
+
+  const first = await buildAsset(f.config, { ifChanged: true, cacheDir: externalCache });
+  expect(first.incremental).toMatchObject({ blender: 'built', reason: 'cache-record-missing' });
+  expect(authorGLB).toHaveBeenCalledTimes(1);
+  expect((await readdir(f.output)).some(name => name.startsWith('.agent-meshes-blender-'))).toBe(false);
+  const marker = JSON.parse(await readFile(join(f.output, '.agent-meshes-build.json'), 'utf8')) as { files: string[] };
+  expect(marker.files.some(name => name.startsWith('.agent-meshes-blender-'))).toBe(false);
+  expect((await readdir(bucket)).sort()).toEqual([...nativeCacheFiles].sort());
+
+  // Second build hits the external cache and updates atomically without EEXIST.
+  const second = await buildAsset(f.config, { ifChanged: true, cacheDir: externalCache });
+  expect(second.incremental).toMatchObject({ blender: 'reused', reason: 'matching-native-cache' });
+  expect(authorGLB).toHaveBeenCalledTimes(1);
+  expect((await readdir(f.output)).some(name => name.startsWith('.agent-meshes-blender-'))).toBe(false);
+
+  // AGENT_MESHES_CACHE_DIR fallback works identically for buildAsset and buildAssets.
+  const envCache = await realpath(mkdtempSync(join(tmpdir(), 'mesh-env-cache-'))); directories.push(envCache);
+  vi.stubEnv('AGENT_MESHES_CACHE_DIR', envCache);
+  const secondConfig = join(f.root, 'second.json');
+  await writeFile(secondConfig, JSON.stringify({ ...f.settings, output: 'second-generated' }));
+  const batchCold = await buildAssets([f.config, secondConfig], { ifChanged: true });
+  expect(batchCold.ok).toBe(true);
+  expect(batchCold.assets.map(a => a.ok && a.result.incremental?.blender)).toEqual(['built', 'built']);
+  const batchWarm = await buildAssets([f.config, secondConfig], { ifChanged: true });
+  expect(batchWarm.ok).toBe(true);
+  expect(batchWarm.assets.map(a => a.ok && a.result.incremental?.blender)).toEqual(['reused', 'reused']);
+  for (const dir of [f.output, join(f.root, 'second-generated')]) {
+    expect((await readdir(dir)).some(name => name.startsWith('.agent-meshes-blender-'))).toBe(false);
+    const dirMarker = JSON.parse(await readFile(join(dir, '.agent-meshes-build.json'), 'utf8')) as { files: string[] };
+    expect(dirMarker.files.some(name => name.startsWith('.agent-meshes-blender-'))).toBe(false);
+    expect((await readdir(bucketFor(envCache, dir))).sort()).toEqual([...nativeCacheFiles].sort());
+  }
+});
+
+it('prunes unretained history .bin files in the external cache directory and reuses rollbacks', async () => {
+  const f = await fixture();
+  const externalCache = await realpath(mkdtempSync(join(tmpdir(), 'mesh-ext-prune-'))); directories.push(externalCache);
+  const bucket = bucketFor(externalCache, f.output);
+
+  for (let width = 1; width <= 4; width++) {
+    await writeFile(f.data, `WIDTH=${width}`);
+    await buildAsset(f.config, { ifChanged: true, cacheDir: externalCache });
+  }
+  await writeFile(f.data, 'WIDTH=1');
+  expect((await buildAsset(f.config, { ifChanged: true, cacheDir: externalCache })).incremental?.blender).toBe('reused');
+  await writeFile(f.data, 'WIDTH=5');
+  await buildAsset(f.config, { ifChanged: true, cacheDir: externalCache });
+  await writeFile(f.data, 'WIDTH=2');
+  expect((await buildAsset(f.config, { ifChanged: true, cacheDir: externalCache })).incremental?.blender).toBe('built');
+  expect(authorGLB).toHaveBeenCalledTimes(6);
+
+  const record = JSON.parse(await readFile(join(bucket, nativeCacheFiles[0]), 'utf8')) as { history: { key: string }[] };
+  expect(record.history).toHaveLength(3);
+  const historyFiles = (await readdir(bucket)).filter(name => /^\.agent-meshes-blender-[a-f0-9]{64}\.bin$/.test(name)).sort();
+  expect(historyFiles).toEqual(record.history.map(item => `.agent-meshes-blender-${item.key}.bin`).sort());
+  expect((await readdir(f.output)).some(name => name.startsWith('.agent-meshes-blender-'))).toBe(false);
+});
+
+it('refuses external cacheDir overlapping build output or the Blender installation', async () => {
+  const f = await fixture();
+  for (const overlapping of [
+    f.output,
+    join(f.output, 'nested-cache'),
+    f.root,
+    f.installation,
+    join(f.installation, 'cache'),
+  ]) {
+    await expect(buildAsset(f.config, { ifChanged: true, cacheDir: overlapping }), overlapping).rejects.toThrow(/overlap/i);
+  }
+  expect(authorGLB).not.toHaveBeenCalled();
+});
+
+it('commits external cache only after validation and ownership checks succeed', async () => {
+  const f = await fixture();
+  const externalCache = await realpath(mkdtempSync(join(tmpdir(), 'mesh-ext-commit-'))); directories.push(externalCache);
+  const bucket = bucketFor(externalCache, f.output);
+
+  await buildAsset(f.config, { ifChanged: true, cacheDir: externalCache });
+  const beforeRecord = await readFile(join(bucket, nativeCacheFiles[0]), 'utf8');
+
+  // Input change during decoration must abort before committing the new external cache entry.
+  await writeFile(f.data, 'WIDTH=2');
+  await expect(buildAsset(f.config, {
+    ifChanged: true,
+    cacheDir: externalCache,
+    decorateAsset: async () => { await writeFile(f.data, 'WIDTH=3'); return []; },
+  })).rejects.toThrow(/changed/i);
+  expect(await readFile(join(bucket, nativeCacheFiles[0]), 'utf8')).toBe(beforeRecord);
+
+  // Unowned file appearing in output during decoration fails checkOwnership before external cache commit.
+  await writeFile(f.data, 'WIDTH=4');
+  await expect(buildAsset(f.config, {
+    ifChanged: true,
+    cacheDir: externalCache,
+    decorateAsset: async () => { await writeFile(join(f.output, 'stray.txt'), 'unowned'); return []; },
+  })).rejects.toThrow(/unowned/i);
+  expect(await readFile(join(bucket, nativeCacheFiles[0]), 'utf8')).toBe(beforeRecord);
+});
+
+it('exposes --cache-dir on both build and build-batch CLI commands', async () => {
+  const cli = resolve('scripts/agent-meshes.mjs');
+  for (const command of ['build', 'build-batch']) {
+    const { stdout } = await runCli(process.execPath, [cli, command, '--help'], { timeout: 60_000, windowsHide: true });
+    expect(stdout, command).toContain('--cache-dir');
+  }
+}, 60_000);
+
+it('invalidates stale external cache on oversize --force or unclean readAudit builds', async () => {
+  const f = await fixture(), priorBudget = nativeCacheLimits.bytes;
+  const externalCache = await realpath(mkdtempSync(join(tmpdir(), 'mesh-ext-invalidate-'))); directories.push(externalCache);
+  const bucket = bucketFor(externalCache, f.output);
+  try {
+    await buildAsset(f.config, { ifChanged: true, cacheDir: externalCache });
+    expect((await readdir(bucket)).sort()).toEqual([...nativeCacheFiles].sort());
+
+    // Oversize --force must clear stale external cache so a subsequent --if-changed does not reuse old bytes.
+    Object.defineProperty(nativeCacheLimits, 'bytes', { value: f.bytes.length - 1, configurable: true });
+    const oversize = await buildAsset(f.config, { force: true, cacheDir: externalCache });
+    expect(oversize.incremental).toMatchObject({ blender: 'built', reason: 'forced' });
+    expect((await readdir(bucket)).some(name => name.startsWith('.agent-meshes-blender-'))).toBe(false);
+
+    Object.defineProperty(nativeCacheLimits, 'bytes', { value: priorBudget, configurable: true });
+    const afterOversize = await buildAsset(f.config, { ifChanged: true, cacheDir: externalCache });
+    expect(afterOversize.incremental).toMatchObject({ blender: 'built', reason: 'cache-record-missing' });
+    expect(authorGLB).toHaveBeenCalledTimes(3);
+
+    // Unclean readAudit on --force also clears stale external cache after validation/ownership checks.
+    const original = authorGLB.getMockImplementation()!;
+    authorGLB.mockImplementationOnce(async (...args: unknown[]) => {
+      const r = await original(...args);
+      return { ...r, readAudit: { ...r.readAudit, reads: [...r.readAudit.reads, join(f.root, 'undeclared.py')] } };
+    });
+    const unclean = await buildAsset(f.config, { force: true, cacheDir: externalCache });
+    expect(unclean.incremental?.reason).toBe('read-audit-undeclared');
+    expect((await readdir(bucket)).some(name => name.startsWith('.agent-meshes-blender-'))).toBe(false);
+    const afterUnclean = await buildAsset(f.config, { ifChanged: true, cacheDir: externalCache });
+    expect(afterUnclean.incremental).toMatchObject({ blender: 'built', reason: 'cache-record-missing' });
+    expect(authorGLB).toHaveBeenCalledTimes(5);
+  } finally { Object.defineProperty(nativeCacheLimits, 'bytes', { value: priorBudget, configurable: true }); }
+});
+
+it('strips AGENT_MESHES_CACHE_DIR from inherited env so env and --cache-dir share cache hits', async () => {
+  const f = await fixture();
+  const externalCache = await realpath(mkdtempSync(join(tmpdir(), 'mesh-ext-env-strip-'))); directories.push(externalCache);
+
+  vi.stubEnv('AGENT_MESHES_CACHE_DIR', externalCache);
+  const warmedByEnv = await buildAsset(f.config, { ifChanged: true });
+  expect(warmedByEnv.incremental?.blender).toBe('built');
+  expect(authorGLB).toHaveBeenCalledTimes(1);
+  expect(Object.keys(authorGLB.mock.calls[0][2].env).some(k => k.toUpperCase() === 'AGENT_MESHES_CACHE_DIR')).toBe(false);
+
+  // Unset AGENT_MESHES_CACHE_DIR and pass explicit cacheDir: must reuse without rebuilding.
+  vi.unstubAllEnvs();
+  const hitByOption = await buildAsset(f.config, { ifChanged: true, cacheDir: externalCache });
+  expect(hitByOption.incremental).toMatchObject({ blender: 'reused', reason: 'matching-native-cache' });
+  expect(authorGLB).toHaveBeenCalledTimes(1);
+
+  // Reverse direction: warm with explicit cacheDir, hit with AGENT_MESHES_CACHE_DIR.
+  await writeFile(f.data, 'WIDTH=42\n');
+  const warmedByOption = await buildAsset(f.config, { ifChanged: true, cacheDir: externalCache });
+  expect(warmedByOption.incremental?.blender).toBe('built');
+  expect(authorGLB).toHaveBeenCalledTimes(2);
+  vi.stubEnv('AGENT_MESHES_CACHE_DIR', externalCache);
+  const hitByEnv = await buildAsset(f.config, { ifChanged: true });
+  expect(hitByEnv.incremental).toMatchObject({ blender: 'reused', reason: 'matching-native-cache' });
+  expect(authorGLB).toHaveBeenCalledTimes(2);
+});
+
+it('refuses external cache when cacheDir is a file or symlink, bucket is a symlink, or cache files are linked', async () => {
+  const f = await fixture();
+  const scratch = await realpath(mkdtempSync(join(tmpdir(), 'mesh-ext-links-'))); directories.push(scratch);
+
+  const fileAsCache = join(scratch, 'not-a-dir');
+  await writeFile(fileAsCache, 'plain file');
+  await expect(buildAsset(f.config, { ifChanged: true, cacheDir: fileAsCache })).rejects.toThrow(/regular directory without links/i);
+
+  const realTarget = join(scratch, 'real-target'); await mkdir(realTarget);
+  const linkedCache = join(scratch, 'linked-cache');
+  await symlink(realTarget, linkedCache, process.platform === 'win32' ? 'junction' : 'dir');
+  await expect(buildAsset(f.config, { ifChanged: true, cacheDir: linkedCache })).rejects.toThrow(/regular directory without links/i);
+  expect(authorGLB).not.toHaveBeenCalled();
+
+  const cacheWithLinkedBucket = join(scratch, 'cache-linked-bucket'); await mkdir(cacheWithLinkedBucket);
+  const linkedBucket = bucketFor(cacheWithLinkedBucket, f.output);
+  await symlink(realTarget, linkedBucket, process.platform === 'win32' ? 'junction' : 'dir');
+  await expect(buildAsset(f.config, { ifChanged: true, cacheDir: cacheWithLinkedBucket })).rejects.toThrow(/regular directory without links/i);
+  expect(authorGLB).not.toHaveBeenCalled();
+
+  const cacheWithLinkedFile = join(scratch, 'cache-linked-file'); await mkdir(cacheWithLinkedFile);
+  await buildAsset(f.config, { ifChanged: true, cacheDir: cacheWithLinkedFile });
+  const bucket = bucketFor(cacheWithLinkedFile, f.output);
+  const keep = join(scratch, 'keep.txt'); await writeFile(keep, 'do not touch');
+  await rm(join(bucket, nativeCacheFiles[0]));
+  await link(keep, join(bucket, nativeCacheFiles[0]));
+  await expect(buildAsset(f.config, { ifChanged: true, cacheDir: cacheWithLinkedFile })).rejects.toThrow(/without links/i);
+  expect(await readFile(keep, 'utf8')).toBe('do not touch');
+
+  // A directory matching historyFilePattern inside the bucket must fail before committing primary/record.
+  const cacheWithDirHistory = join(scratch, 'cache-dir-history'); await mkdir(cacheWithDirHistory);
+  await buildAsset(f.config, { ifChanged: true, cacheDir: cacheWithDirHistory });
+  const dirHistoryBucket = bucketFor(cacheWithDirHistory, f.output);
+  const priorRecord = await readFile(join(dirHistoryBucket, nativeCacheFiles[0]), 'utf8');
+  await mkdir(join(dirHistoryBucket, `.agent-meshes-blender-${'a'.repeat(64)}.bin`));
+  await writeFile(f.data, 'WIDTH=99\n');
+  await expect(buildAsset(f.config, { ifChanged: true, cacheDir: cacheWithDirHistory })).rejects.toThrow(/regular files without links/i);
+  expect(await readFile(join(dirHistoryBucket, nativeCacheFiles[0]), 'utf8')).toBe(priorRecord);
+});
+
+it('validates explicit cacheDir early on non-native/non-incremental builds while keeping AGENT_MESHES_CACHE_DIR harmless', async () => {
+  const f = await fixture();
+  const externalCache = await realpath(mkdtempSync(join(tmpdir(), 'mesh-ext-validate-'))); directories.push(externalCache);
+  const projectConfig = join(f.root, 'project-build.json');
+  await writeFile(join(f.root, 'project.json'), JSON.stringify(createProject('project')));
+  await writeFile(projectConfig, JSON.stringify({ version: 1, project: 'project.json', output: 'project-out' }));
+
+  await expect(buildAsset(f.config, { ifChanged: true, cacheDir: '   ' })).rejects.toThrow(/non-empty/i);
+  await expect(buildAsset(f.config, { cacheDir: externalCache })).rejects.toThrow(/requires --if-changed or --force/i);
+  await expect(buildAsset(projectConfig, { cacheDir: externalCache })).rejects.toThrow(/native blender\.script/i);
+  expect(authorGLB).not.toHaveBeenCalled();
+  expect(await readdir(f.root)).not.toContain('generated');
+  expect(await readdir(f.root)).not.toContain('project-out');
+
+  // AGENT_MESHES_CACHE_DIR in env must not break plain native or non-native builds.
+  vi.stubEnv('AGENT_MESHES_CACHE_DIR', externalCache);
+  const plainNative = await buildAsset(f.config);
+  expect(plainNative).not.toHaveProperty('incremental');
+  expect(authorGLB).toHaveBeenCalledTimes(1);
+  const plainProject = await buildAsset(projectConfig);
+  expect(plainProject.files).toEqual(['project.mesh.json', 'model.glb', 'verification.json']);
 });

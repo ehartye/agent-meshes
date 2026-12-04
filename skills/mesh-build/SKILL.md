@@ -156,6 +156,15 @@ version control: they are stale and sit beside a marker that does not list them,
 `BUILD_OUTPUT_UNOWNED_FILE`. Delete them and rebuild with previews on. `--if-changed` and `--force` apply to native
 `blender.script` builds only, so a project or operations build cannot use them to keep earlier previews.
 
+**Prefer pure data handoffs into consumer repositories.** Deliver or commit only the runtime data artifacts a consumer
+needs—`.glb` for 3D models, and `sheet.png` + `atlas.json` for sprite bakes—rather than committing review HTML or build
+caches alongside app code. For committed builds, pass `--no-preview-page` (or `--no-preview` when PNGs are reviewed
+outside the repo) so `preview.html` is not committed. For incremental native `mesh build` and `mesh build-batch` runs,
+pass `--cache-dir <directory>` or set `AGENT_MESHES_CACHE_DIR` to store `.agent-meshes-blender-*` cache files outside
+the target repository and keep `<build-output>/` and `.agent-meshes-build.json` free of cache entries. Leave
+`blender.toolchain` unpinned in target `build.json` files by default so unrelated plugin releases do not break builds;
+add a toolchain pin only when deliberately locking a project to one exact release.
+
 ## Done means looked at
 
 A build is not done when `verification.json` reports zero errors. Open the PNGs and the contact
