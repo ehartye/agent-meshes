@@ -174,6 +174,8 @@ export interface AuthoredAsset { name: string }
 export interface BuildOptions {
   ifChanged?: boolean;
   force?: boolean;
+  /** Optional external directory for native incremental Blender cache files (falls back to `AGENT_MESHES_CACHE_DIR`). */
+  cacheDir?: string;
   decorate?: (project: Project, stage: string) => Promise<string[]>;
   /** Renders of a Blender-authored GLB (stills and contact sheets), written into the stage before `decorateAsset`. */
   renderAsset?: (asset: AuthoredAsset, stage: string) => Promise<string[] | { files: string[]; warnings?: { code: string; message: string }[] }>;
@@ -184,6 +186,13 @@ export async function buildAsset(configPath: string, options: BuildOptions = {},
   const loadedConfig = await loadBuildConfig(resolve(configPath));
   const config = configSchema.parse(loadedConfig.value);
   const incremental = options.ifChanged === true || options.force === true;
+  if (options.cacheDir !== undefined) {
+    if (typeof options.cacheDir !== 'string' || !options.cacheDir.trim()) {
+      throw Object.assign(new Error('--cache-dir must be a non-empty directory path'), { code: 'CLI_ARGUMENT_ERROR' });
+    }
+    if (!config.blender) throw new Error('Incremental Blender flags require a native blender.script build');
+    if (!incremental) throw Object.assign(new Error('--cache-dir requires --if-changed or --force'), { code: 'CLI_ARGUMENT_ERROR' });
+  }
   if (incremental && !config.blender) throw new Error('Incremental Blender flags require a native blender.script build');
   const geometryTarget = config.target ? { target: config.target, renderVertexBudget: config.renderVertexBudget } : undefined;
   const input = await realpath(resolve(dirname(configFile), config.project ?? config.operations ?? config.blender!.script));
@@ -212,6 +221,7 @@ export async function buildAsset(configPath: string, options: BuildOptions = {},
     stage = await mkdtemp(join(dirname(output), `.${basename(output)}.stage-`));
     let files: string[];
     let finishAuthoring: (() => Promise<void>) | undefined;
+    let commitExternalCache: (() => Promise<void>) | undefined;
     let incrementalResult: { blender: 'built' | 'reused'; reason: string; changedComponents?: string[] } | undefined;
     let readAudit: ReadAudit | undefined;
     const warnings: (ProjectWarning | DetachedFinding | { code: string; message: string })[] = [];
@@ -222,9 +232,13 @@ export async function buildAsset(configPath: string, options: BuildOptions = {},
       return report;
     };
     if (config.blender) {
-      const environment = prepareBuildEnvironment(config.blender.environment?.inputs, process.env, process.platform, config.blender.environment?.overrides);
+      const externalCacheDir = incremental ? (options.cacheDir ?? (process.env.AGENT_MESHES_CACHE_DIR?.trim() || undefined)) : undefined;
+      const baseEnv = config.blender.environment?.inputs === undefined
+        ? Object.fromEntries(Object.entries(process.env).filter(([name]) => (process.platform === 'win32' ? name.toUpperCase() : name) !== 'AGENT_MESHES_CACHE_DIR'))
+        : process.env;
+      const environment = prepareBuildEnvironment(config.blender.environment?.inputs, baseEnv, process.platform, config.blender.environment?.overrides);
       const blender = findBlender();
-      const prepared = incremental ? await prepareNativeCache(blender, { config: inputs!.config, configurations: loadedConfig.sources, inputs: inputs!.files, helpers: tools!.identity, script: input, configFile, inputRoot: inputRoot?.base }, output, stage, session, environment) : undefined;
+      const prepared = incremental ? await prepareNativeCache(blender, { config: inputs!.config, configurations: loadedConfig.sources, inputs: inputs!.files, helpers: tools!.identity, script: input, configFile, inputRoot: inputRoot?.base }, output, stage, session, environment, externalCacheDir) : undefined;
       // A changed previously shared tool must not escape into fallback generation.
       if (session && !prepared?.cache) await session.assertUnchanged();
       const lookup = prepared?.cache && !options.force ? await prepared.cache.read(output) : undefined;
@@ -277,7 +291,12 @@ export async function buildAsset(configPath: string, options: BuildOptions = {},
         await writeBuildReceipt(stage!, 'authoring.json', receipt);
         if (prepared?.cache) {
           await prepared.cache.assertUnchanged();
-          if (cacheable) files.push(...await prepared.cache.write(stage!, bytes, { ...result, readAudit: readAudit! }));
+          if (cacheable) {
+            if (prepared.cache.commit) commitExternalCache = () => prepared.cache!.commit!(bytes, { ...result, readAudit: readAudit! });
+            else files.push(...await prepared.cache.write(stage!, bytes, { ...result, readAudit: readAudit! }));
+          } else if (prepared.cache.invalidate) {
+            commitExternalCache = () => prepared.cache!.invalidate!();
+          }
         } else if (session) await session.assertUnchanged();
       };
       const asset = { name: config.name ?? basename(input).replace(/\.[^.]+$/, '') };
@@ -334,6 +353,7 @@ export async function buildAsset(configPath: string, options: BuildOptions = {},
     if (inputRoot) { await loadedConfig.assertPlainSources(); await inputRoot.assertUnchanged(); }
     // Check again just before replacing, so files added during a long render are preserved.
     const owned = await checkOwnership(output, configFile, incremental);
+    if (commitExternalCache) await commitExternalCache();
     const earlier = owned ? await earlierPreviews(output) : [];
     if (owned) {
       backup = join(dirname(output), `.${basename(output)}.backup-${randomUUID()}`);

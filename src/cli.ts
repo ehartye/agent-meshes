@@ -501,7 +501,7 @@ ${clipReportThresholds()}`)
     const { bakeSprites } = await import('./sprite-bake.ts');
     print(await bakeSprites(glb, { clip: options.clip, directions: options.directions, phases: options.phases, cell: options.cell, out: options.out, palette: options.palette, outline: options.outline, look: options.look, bands: options.bands, anchor: options.anchor, pixelsPerMetre: options.pixelsPerMetre, elevation: options.elevation, azimuth: options.azimuth, yaws: options.yaws, oblique: options.oblique, contactSheet: options.contactSheet, viewer: options.viewer }));
   });
-  program.command('bake-batch <list>').description(`Bake a list of models in one process and one browser, so a large set pays for Chromium once: each entry writes exactly the files bake writes for the same model and options, as soon as it finishes. <list> is a JSON file: { "version": 1, "defaults": { "cell": 96, "look": "banded" }, "bakes": [ { "glb": "car.glb", "clip": "idle", "out": "sprites/car" }, { "glb": "hero.glb", "clip": "walk", "out": "sprites/hero-walk", "yaws": [0, 90, 180, 270] } ] }. An entry takes glb, clip, out and every option of bake under these names: directions, phases, cell, palette, outline, look, bands, anchor, pixelsPerMetre, elevation, azimuth, yaws, oblique, contactSheet, viewer. defaults fills in what an entry leaves out and an entry sets an option to null to drop a default. glb, out and palette are paths from the folder of the list file; out defaults to <glb name>-sprites beside the GLB, and two entries may not share a folder. The list and every entry's options are checked before Chromium starts (BAKE_LIST_INVALID, CLI_ARGUMENT_ERROR; nothing is baked). Then the entries run in order: one that fails (a missing GLB, CLIP_NOT_FOUND, BAKE_CELL_CLIPPED and the other bake errors) is recorded and the rest still run, and the command exits 1. An entry is skipped when its folder already holds the same bake: a manifest.json written by this version for a model with the same SHA-256 and the same options, and a sheet.png and atlas.json with the hashes it records. So a run that was stopped is resumed by running the same command again, and a run with nothing to do does not start Chromium. One JSON line per finished entry goes to stderr ({ "bake": 3, "of": 73, "status": "baked", ... }) and the summary to stdout: ok, total, baked, skipped, failed, ms and one record per entry with its status (baked, skipped or failed), output folder, hashes and time. Needs Chromium; no Blender.`)
+  program.command('bake-batch <list>').description(`Bake a list of models in one process and one browser, so a large set pays for Chromium once: each entry writes exactly the files bake writes for the same model and options, as soon as it finishes. <list> is a JSON file: { "version": 1, "defaults": { "cell": 96, "look": "banded" }, "bakes": [ { "glb": "car.glb", "clip": "idle", "out": "sprites/car" }, { "glb": "hero.glb", "clip": "walk", "out": "sprites/hero-walk", "yaws": [0, 90, 180, 270] } ] }. An entry takes glb, clip, out and every option of bake under these names: directions, phases, cell, palette, outline, look, bands, anchor, pixelsPerMetre, elevation, azimuth, yaws, oblique, contactSheet, viewer. defaults fills in what an entry leaves out and an entry sets an option to null to drop a default. glb, out and palette are paths from the folder of the list file; out defaults to <glb name>-sprites beside the GLB, and two entries may not share a folder. The list and every entry's options are checked before Chromium starts (BAKE_LIST_INVALID, CLI_ARGUMENT_ERROR; nothing is baked). Then the entries run in order: one that fails (a missing GLB, CLIP_NOT_FOUND, BAKE_CELL_CLIPPED and the other bake errors) is recorded and the rest still run, and the command exits 1. An entry is skipped when its folder already holds the same bake: a manifest.json written in this format for a model with the same SHA-256 and the same options, and a sheet.png and atlas.json with the hashes it records. So a run that was stopped is resumed by running the same command again, and a run with nothing to do does not start Chromium. One JSON line per finished entry goes to stderr ({ "bake": 3, "of": 73, "status": "baked", ... }) and the summary to stdout: ok, total, baked, skipped, failed, ms and one record per entry with its status (baked, skipped or failed), output folder, hashes and time. Needs Chromium; no Blender.`)
     .option('--force', 'Bake every entry, whether or not its output folder already holds the same bake')
     .action(async (list, options) => {
       const { bakeBatch } = await import('./sprite-bake-batch.ts');
@@ -512,7 +512,7 @@ ${clipReportThresholds()}`)
     const { buildAssembly } = await import('./physical/assembly.ts');
     print(await buildAssembly(manifest, directory));
   });
-  const buildOptionsFor = async (options: { preview?: boolean; previewPage?: boolean; ifChanged?: boolean; force?: boolean }) => {
+  const buildOptionsFor = async (options: { preview?: boolean; previewPage?: boolean; ifChanged?: boolean; force?: boolean; cacheDir?: string }) => {
     const preview = options.preview !== false, previewPage = options.previewPage !== false;
     const decorate = (await import('./capture.ts')).decoratorFor({ preview, previewPage });
     const decorateAsset = preview && previewPage ? async (asset: { name: string }, stage: string): Promise<string[]> => {
@@ -521,11 +521,12 @@ ${clipReportThresholds()}`)
       return ['preview.html'];
     } : undefined;
     const renderAsset = preview ? async (_asset: { name: string }, stage: string) => (await import('./preview.ts')).renderBuiltAsset(stage) : undefined;
-    return { decorate, renderAsset, decorateAsset, ifChanged: options.ifChanged, force: options.force };
+    return { decorate, renderAsset, decorateAsset, ifChanged: options.ifChanged, force: options.force, ...(options.cacheDir !== undefined ? { cacheDir: options.cacheDir } : {}) };
   };
   program.command('build <config>').description('Build an isolated, verified project or Blender-authored asset')
     .option('--if-changed', 'Reuse native Blender output when declared inputs and tracked tools match (declare every dependency)')
     .option('--force', 'Regenerate native Blender output and refresh its incremental cache')
+    .option('--cache-dir <directory>', 'Store native incremental Blender cache files outside the build output directory (default: AGENT_MESHES_CACHE_DIR, or inside the output directory when unset)')
     .option('--preview', 'Render views and write the standalone preview page (the default; --no-preview turns it off)')
     .option('--no-preview', 'Skip renders and the standalone preview page; removes earlier previews from the output folder (a .png, any case, or preview.html), and the build warns BUILD_PREVIEWS_REMOVED naming them when it does')
     .option('--preview-page', 'Write the standalone preview.html (the default)')
@@ -536,6 +537,7 @@ ${clipReportThresholds()}`)
   program.command('build-batch <configs...>').description('Build an explicit list sequentially, sharing native tool hashes for this invocation')
     .option('--if-changed', 'Reuse unchanged native Blender output with current verification')
     .option('--force', 'Regenerate native Blender output for every attempted asset')
+    .option('--cache-dir <directory>', 'Store native incremental Blender cache files outside each build output directory (default: AGENT_MESHES_CACHE_DIR, or inside the output directory when unset)')
     .option('--preview', 'Render views and write standalone preview pages (the default; --no-preview turns it off)')
     .option('--no-preview', 'Skip renders and standalone preview pages; removes earlier previews from each output folder and warns BUILD_PREVIEWS_REMOVED naming them when it does')
     .option('--preview-page', 'Write standalone previews (the default)')

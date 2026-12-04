@@ -803,9 +803,11 @@ describe('the azimuth, oblique and origin options are checked before Chromium st
     expect(() => parseBakeOptions({ clip: 'sway', yaws: '0,90', azimuth: 45 })).toThrow(expect.objectContaining({ code: 'CLI_ARGUMENT_ERROR', message: expect.stringMatching(/cannot be combined with --azimuth \(got --azimuth 45\)/) }));
   });
 
-  it('gives a bake a fingerprint that a manifest of the same model, version and options returns, and no other', () => {
+  it('gives a bake a fingerprint that matches the same format, model and options across pluginVersion bumps, and no other', () => {
     const settings = parseBakeOptions({ clip: 'sway', yaws: '0,270', cell: 64, look: 'banded', anchor: 'origin', oblique: '45,0.5', pixelsPerMetre: 40 });
-    const print = bakeFingerprint(settings, 'a'.repeat(64), '1.2.3');
+    const print = bakeFingerprint(settings, 'a'.repeat(64));
+    expect(bakeFingerprint(settings, 'a'.repeat(64), '1.2.3')).toBe(print);
+    expect(bakeFingerprint(settings, 'a'.repeat(64), '1.2.4')).toBe(print);
     // A manifest as the bake writes it: the option values plus the fitted camera values, which are not part of the fingerprint.
     const manifest = {
       format: 'agent-meshes/sprite-bake/1', pluginVersion: '1.2.3', model: { sha256: 'a'.repeat(64) }, clip: { name: 'sway', durationMs: 1200 }, directions: 2, phases: 8, cell: 64,
@@ -813,8 +815,9 @@ describe('the azimuth, oblique and origin options are checked before Chromium st
       sheet: { file: 'sheet.png', width: 512, height: 128, sha256: 'b'.repeat(64) }, atlas: { file: 'atlas.json', frames: 16, sha256: 'c'.repeat(64) }, look: 'banded', bands: 3, anchor: { name: 'origin', x: 1, y: 2 },
     } as Parameters<typeof manifestFingerprint>[0];
     expect(manifestFingerprint(manifest)).toBe(print);
+    expect(manifestFingerprint({ ...manifest, pluginVersion: '9.9.9' })).toBe(print);
+    expect(manifestFingerprint({ ...manifest, format: 'agent-meshes/sprite-bake/2' as typeof manifest.format })).not.toBe(print);
     expect(bakeFingerprint(settings, 'd'.repeat(64), '1.2.3')).not.toBe(print);
-    expect(bakeFingerprint(settings, 'a'.repeat(64), '1.2.4')).not.toBe(print);
     for (const change of [{ yaws: '0,271' }, { cell: 65 }, { look: 'unlit' }, { anchor: 'feet' }, { oblique: '45,0.6' }, { pixelsPerMetre: 41 }, { phases: 4 }, { clip: 'overreach' }])
       expect(bakeFingerprint(parseBakeOptions({ clip: 'sway', yaws: '0,270', cell: 64, look: 'banded', anchor: 'origin', oblique: '45,0.5', pixelsPerMetre: 40, ...change }), 'a'.repeat(64), '1.2.3'), JSON.stringify(change)).not.toBe(print);
     expect(manifestFingerprint({} as Parameters<typeof manifestFingerprint>[0])).not.toBe(print);

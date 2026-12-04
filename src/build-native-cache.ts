@@ -1,8 +1,8 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import type { BigIntStats } from 'node:fs';
-import { lstat, readFile, readdir, realpath, writeFile } from 'node:fs/promises';
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { lstat, mkdir, readFile, readdir, realpath, rename, unlink, writeFile } from 'node:fs/promises';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import type { AuthorOptions } from './author.ts';
@@ -30,7 +30,43 @@ const recordSchema = entrySchema.extend({ schema: z.literal('agent-meshes/native
 type Entry = z.infer<typeof entrySchema>;
 type Record = Entry & { schema: 'agent-meshes/native-blender-cache@3'; history: Entry[] };
 const historyFile = (key: string) => `.agent-meshes-blender-${key}.bin`;
+const historyFilePattern = /^\.agent-meshes-blender-[a-f0-9]{64}\.bin$/;
 interface Snapshot { path: string; metadata: string; sha256?: string }
+const normalizePath = (path: string) => process.platform === 'win32' ? path.toLowerCase() : path;
+const containedPath = (rel: string) => !isAbsolute(rel) && rel !== '..' && !rel.startsWith(`..${sep}`);
+const pathsOverlap = (a: string, b: string) => containedPath(relative(normalizePath(a), normalizePath(b))) || containedPath(relative(normalizePath(b), normalizePath(a)));
+
+async function canonical(path: string): Promise<string> {
+  try { return await realpath(path); } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    const parent = dirname(path); if (parent === path) throw error;
+    return join(await canonical(parent), basename(path));
+  }
+}
+
+async function moveFile(source: string, destination: string): Promise<void> {
+  for (let attempt = 0; ; attempt++) {
+    try { await rename(source, destination); return; } catch (error) {
+      if (attempt >= 5 || !['EPERM', 'EACCES', 'EBUSY'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error;
+      await new Promise(done => setTimeout(done, 25 * 2 ** attempt));
+    }
+  }
+}
+
+async function resolveExternalCache(cacheDir: string, output: string): Promise<{ root: string; bucket: string }> {
+  if (!cacheDir.trim()) throw new Error('Native cache directory path must not be empty');
+  const requested = resolve(cacheDir);
+  const existing = await lstat(requested).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') return undefined;
+    throw error;
+  });
+  if (existing && (!existing.isDirectory() || existing.isSymbolicLink())) throw new Error('Native cache directory must be a regular directory without links');
+  const resolvedRoot = await canonical(requested);
+  const canonicalOutput = await canonical(resolve(output));
+  if (pathsOverlap(resolvedRoot, canonicalOutput)) throw new Error('Native cache directory cannot overlap the build output directory');
+  const bucket = join(resolvedRoot, createHash('sha256').update(normalizePath(canonicalOutput)).digest('hex').slice(0, 16));
+  return { root: resolvedRoot, bucket };
+}
 
 async function batches<T, U>(items: T[], action: (item: T) => Promise<U>): Promise<U[]> {
   const result: U[] = [];
@@ -79,12 +115,17 @@ export interface NativeCache {
   launch: AuthorOptions;
   read: (output: string) => Promise<NativeCacheLookup>;
   write: (stage: string, bytes: Uint8Array, result: { blender: string; meshes: number; readAudit: ReadAudit }) => Promise<string[]>;
+  /** Present when an external cache directory is configured; commits atomically after build validation and ownership checks. */
+  commit?: (bytes: Uint8Array, result: { blender: string; meshes: number; readAudit: ReadAudit }) => Promise<void>;
+  /** Present when an external cache directory is configured; clears stale bucket entries on oversize or unclean builds. */
+  invalidate?: () => Promise<void>;
   assertUnchanged: () => Promise<void>;
 }
 interface NativeIdentity { script: string; configFile: string; inputRoot?: string; inputs: { path: string; sha256: string }[]; config: unknown; configurations?: { path: string; sha256: string }[]; helpers: unknown }
 
 /** Opt-in owner-declared dependency contract; never inferred from an old receipt. */
-export async function prepareNativeCache(location: BlenderLocation | null, identity: NativeIdentity, output: string, stage: string, session?: NativeBuildSession, launchEnvironment = prepareBuildEnvironment()): Promise<{ cache?: NativeCache; reason: string }> {
+export async function prepareNativeCache(location: BlenderLocation | null, identity: NativeIdentity, output: string, stage: string, session?: NativeBuildSession, launchEnvironment = prepareBuildEnvironment(), cacheDir?: string): Promise<{ cache?: NativeCache; reason: string }> {
+  const externalCache = cacheDir !== undefined ? await resolveExternalCache(cacheDir, output) : undefined;
   if (process.permission) return { reason: 'unsupported-node-permission-mode' };
   const environment = launchEnvironment.env;
   if (Object.keys(environment).some(name => environment[name] && (/^BLENDER_/i.test(name) || /^(PYTHONPATH|PYTHONHOME|PYTHONUSERBASE|PYTHONPYCACHEPREFIX|AGENT_MESHES_DEV_LIB)$/i.test(name)))) return { reason: 'external-runtime-override' };
@@ -109,6 +150,7 @@ export async function prepareNativeCache(location: BlenderLocation | null, ident
   const reverse = relative(output, root);
   const contained = (path: string) => !isAbsolute(path) && path !== '..' && !path.startsWith(`..${sep}`);
   if (contained(overlap) || contained(reverse)) throw new Error('Build output cannot overlap the Blender installation');
+  if (externalCache && pathsOverlap(externalCache.root, root)) throw new Error('Native cache directory cannot overlap the Blender installation');
   let snapshots: Snapshot[];
   const captureRuntime = async () => {
     const listing = await tree(root);
@@ -182,15 +224,58 @@ export async function prepareNativeCache(location: BlenderLocation | null, ident
       return byteDigest(bytes) === entry.outputSha256 ? { bytes } : { reason: 'cache-output-corrupt' };
     } catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { reason: 'cache-output-missing' }; throw error; }
   }
+  async function atomicWrite(directory: string, name: string, content: Uint8Array | string): Promise<void> {
+    const destination = join(directory, name);
+    const existing = await lstat(destination, { bigint: true }).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return undefined;
+      throw error;
+    });
+    if (existing && (!existing.isFile() || existing.nlink !== 1n)) throw new Error('Native cache must use regular files without links');
+    const temporary = join(directory, `.${name}.${randomUUID()}.tmp`);
+    try {
+      await writeFile(temporary, content, { flag: 'wx' });
+      await moveFile(temporary, destination);
+    } catch (error) {
+      await unlink(temporary).catch(() => undefined);
+      throw error;
+    }
+  }
+  async function verifyRegularDirectory(directory: string): Promise<boolean> {
+    const info = await lstat(directory).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return undefined;
+      throw error;
+    });
+    if (!info) return false;
+    if (!info.isDirectory() || info.isSymbolicLink()) throw new Error('Native cache directory must be a regular directory without links');
+    if (normalizePath(await realpath(directory)) !== normalizePath(directory)) throw new Error('Native cache directory must be a regular directory without links');
+    return true;
+  }
+  async function assertRegularCacheFile(path: string): Promise<void> {
+    const info = await lstat(path, { bigint: true });
+    if (!info.isFile() || info.nlink !== 1n) throw new Error('Native cache must use regular files without links');
+  }
+  async function invalidateExternalBucket(): Promise<void> {
+    if (!externalCache) return;
+    if (!await verifyRegularDirectory(externalCache.bucket)) return;
+    const names = (await readdir(externalCache.bucket)).filter(name => (nativeCacheFiles as readonly string[]).includes(name) || historyFilePattern.test(name));
+    for (const name of names) await assertRegularCacheFile(join(externalCache.bucket, name));
+    for (const name of names) {
+      await unlink(join(externalCache.bucket, name)).catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== 'ENOENT') throw error;
+      });
+    }
+  }
   const cache: NativeCache = {
     launch: { blender: { ...location, command }, env: environment, cwd, factoryStartup: true, pythonCachePrefix: join(stage, '.agent-meshes-python-imports') },
     read: async directory => {
-      const prior = await previousRecord(directory);
+      const target = externalCache ? externalCache.bucket : directory;
+      if (externalCache && !await verifyRegularDirectory(target)) return { reason: 'cache-record-missing' };
+      const prior = await previousRecord(target);
       if (!prior.record) return { reason: prior.reason! };
       const record = prior.record;
       const entry = record.key === key ? record : record.history.find(item => item.key === key);
       if (!entry) return { reason: 'cache-key-changed', changedComponents: (Object.keys(components) as (keyof Components)[]).filter(name => components[name] !== record.components[name]) };
-      const value = await entryBytes(directory, entry, entry === record);
+      const value = await entryBytes(target, entry, entry === record);
       if (!value.bytes) return { reason: value.reason! };
       return { reason: 'matching-native-cache', value: { bytes: value.bytes, blender: entry.blender, meshes: entry.meshes, readAudit: entry.readAudit } };
     },
@@ -218,6 +303,52 @@ export async function prepareNativeCache(location: BlenderLocation | null, ident
       await writeFile(join(stage, nativeCacheFiles[0]), `${JSON.stringify(record, null, 2)}\n`, { flag: 'wx' });
       return files;
     },
+    ...(externalCache ? {
+      commit: async (bytes: Uint8Array, result: { blender: string; meshes: number; readAudit: ReadAudit }) => {
+        if (bytes.byteLength > nativeCacheLimits.bytes) {
+          await invalidateExternalBucket();
+          return;
+        }
+        await verifyRegularDirectory(externalCache.root);
+        await verifyRegularDirectory(externalCache.bucket);
+        await mkdir(externalCache.bucket, { recursive: true });
+        await verifyRegularDirectory(externalCache.root);
+        await verifyRegularDirectory(externalCache.bucket);
+        const entry: Entry = { key, components, outputSha256: byteDigest(bytes), blender: result.blender, meshes: result.meshes, readAudit: result.readAudit };
+        const retained: Entry[] = [];
+        let demotedPrimary: { name: string; bytes: Buffer } | undefined;
+        let totalBytes = bytes.byteLength;
+        const previous = (await previousRecord(externalCache.bucket)).record;
+        if (previous) {
+          const { schema: _schema, history: _history, ...primary } = previous;
+          for (const candidate of [primary, ...previous.history]) {
+            if (candidate.key === key || retained.length >= nativeCacheLimits.entries - 1) continue;
+            const cached = await entryBytes(externalCache.bucket, candidate, candidate === primary);
+            if (!cached.bytes || totalBytes + cached.bytes.length > nativeCacheLimits.bytes) continue;
+            if (candidate === primary) demotedPrimary = { name: historyFile(candidate.key), bytes: cached.bytes };
+            retained.push(candidate); totalBytes += cached.bytes.length;
+          }
+        }
+        const record: Record = { schema: 'agent-meshes/native-blender-cache@3', ...entry, history: retained };
+        const keptHistory = new Set(retained.map(item => historyFile(item.key)));
+        const staleHistory = (await readdir(externalCache.bucket)).filter(name => historyFilePattern.test(name) && !keptHistory.has(name));
+        for (const name of staleHistory) await assertRegularCacheFile(join(externalCache.bucket, name));
+        if (demotedPrimary) await atomicWrite(externalCache.bucket, demotedPrimary.name, demotedPrimary.bytes);
+        await atomicWrite(externalCache.bucket, nativeCacheFiles[1], bytes);
+        await atomicWrite(externalCache.bucket, nativeCacheFiles[0], `${JSON.stringify(record, null, 2)}\n`);
+        for (const name of staleHistory) {
+          const targetPath = join(externalCache.bucket, name);
+          await assertRegularCacheFile(targetPath).catch((error: NodeJS.ErrnoException) => {
+            if (error.code === 'ENOENT') return;
+            throw error;
+          });
+          await unlink(targetPath).catch((error: NodeJS.ErrnoException) => {
+            if (error.code !== 'ENOENT') throw error;
+          });
+        }
+      },
+      invalidate: invalidateExternalBucket,
+    } : {}),
     assertUnchanged: async () => {
       await validateRuntime(snapshots);
       const shared = await tree(helperRoot);

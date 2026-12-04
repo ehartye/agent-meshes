@@ -374,13 +374,13 @@ const FITTED_CAMERA_KEYS = ['halfExtentM', 'distanceM', 'centreM', 'frameCentreM
 const sorted = (record: Record<string, unknown>) => Object.fromEntries(Object.entries(record).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
 
 /**
- * Everything that decides the bytes of a bake, apart from the code itself: the model, the plugin version and the options.
+ * Everything that decides the bytes of a bake, apart from the code itself: the bake format, the model and the options.
  * `manifestFingerprint` reads the same value back from a written manifest, so two equal strings mean that manifest was
- * written for this model with these options by this version.
+ * written in this format for this model with these options (unrelated `pluginVersion` bumps stay fresh).
  */
-export function bakeFingerprint(settings: BakeSettings, modelSha256: string, version: string): string {
+export function bakeFingerprint(settings: BakeSettings, modelSha256: string, _version?: string): string {
   return JSON.stringify({
-    format: SPRITE_MANIFEST_FORMAT, pluginVersion: version, model: modelSha256, clip: settings.clip, directions: settings.directions, phases: settings.phases, cell: settings.cell,
+    format: SPRITE_MANIFEST_FORMAT, model: modelSha256, clip: settings.clip, directions: settings.directions, phases: settings.phases, cell: settings.cell,
     camera: sorted(cameraSettings(settings)), look: settings.look ?? null, bands: settings.bands ?? null, palette: settings.palette ? sorted(paletteManifest(settings.palette)) : null,
     outline: settings.outline ?? null, anchor: settings.anchor ?? null,
   });
@@ -389,7 +389,7 @@ export function bakeFingerprint(settings: BakeSettings, modelSha256: string, ver
 export function manifestFingerprint(manifest: SpriteManifest): string {
   const camera = manifest?.camera && typeof manifest.camera === 'object' ? manifest.camera : {};
   return JSON.stringify({
-    format: manifest?.format, pluginVersion: manifest?.pluginVersion, model: manifest?.model?.sha256, clip: manifest?.clip?.name, directions: manifest?.directions, phases: manifest?.phases, cell: manifest?.cell,
+    format: manifest?.format, model: manifest?.model?.sha256, clip: manifest?.clip?.name, directions: manifest?.directions, phases: manifest?.phases, cell: manifest?.cell,
     camera: sorted(Object.fromEntries(Object.entries(camera).filter(([key]) => !FITTED_CAMERA_KEYS.includes(key)))), look: manifest?.look ?? null, bands: manifest?.bands ?? null,
     palette: manifest?.palette ? sorted(manifest.palette) : null, outline: manifest?.outline ?? null, anchor: manifest?.anchor?.name ?? null,
   });
