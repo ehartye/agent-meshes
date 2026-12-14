@@ -1,0 +1,17 @@
+{
+  "exclude": [
+    "agent-beeps",
+    "agent-draw",
+    "agent-engine",
+    "agent-frc",
+    "agent-game-studio",
+    "agent-marketing",
+    "agent-phaser",
+    "agent-prose",
+    "agent-sprites",
+    "agent-vids",
+    "linear",
+    "md-publisher",
+    "playwright"
+  ]
+}
