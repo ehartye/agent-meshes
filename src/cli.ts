@@ -547,6 +547,201 @@ ${clipReportThresholds()}`)
       const result = await buildAssets(configs, await buildOptionsFor(options));
       print(result); if (!result.ok) process.exitCode = 1;
     });
+  const cliArgumentError = (message: string): never => {
+    throw Object.assign(new Error(message), { code: 'CLI_ARGUMENT_ERROR' });
+  };
+  const parsePositiveIntOption = (raw: string, flag: string): number => {
+    const trimmed = String(raw).trim();
+    const n = /^\d+$/.test(trimmed) ? Number(trimmed) : Number.NaN;
+    if (!Number.isSafeInteger(n) || n < 1) {
+      cliArgumentError(`${flag} must be a positive integer (got ${String(raw)})`);
+    }
+    return n;
+  };
+  const parseViewsOption = async (raw: string) => {
+    const { viewNames } = await import('./web/views.ts');
+    type ViewName = (typeof viewNames)[number];
+    const parts = String(raw).split(',').map(v => v.trim()).filter(Boolean);
+    const seen = new Set<ViewName>();
+    for (const part of parts) {
+      if (!(viewNames as readonly string[]).includes(part)) {
+        cliArgumentError(`Unknown view "${part}" in --views; choose from ${viewNames.join(', ')}`);
+      }
+      const view = part as ViewName;
+      if (seen.has(view)) {
+        cliArgumentError(`Duplicate view "${view}" in --views; each view must be distinct`);
+      }
+      seen.add(view);
+    }
+    if (seen.size < 2) {
+      cliArgumentError(`--views requires at least 2 distinct views from ${viewNames.join(', ')}`);
+    }
+    return [...seen];
+  };
+  const readInspectionFile = async (filePath: string) => {
+    const { parseInspectionFile } = await import('./evaluate.ts');
+    const raw = JSON.parse(await readFile(resolve(filePath), 'utf8')) as unknown;
+    return parseInspectionFile(raw);
+  };
+  program.command('evaluate <file>').description('Evaluate an exported GLB against a structured acceptance criteria file (agent-meshes/criteria/1)')
+    .requiredOption('--criteria <file>', 'Criteria JSON file (agent-meshes/criteria/1)')
+    .option('--project <file>', 'Optional project JSON for source-level checks (e.g., inward lathes)')
+    .option('--inspection <file>', 'Optional JSON map of visual-rubric inspection verdicts')
+    .option('--render-dir <directory>', 'Write diagnostic render artifacts from render criteria here')
+    .option('--warn-only', 'Exit 0 even when required criteria fail')
+    .option('--json', 'Print compact JSON')
+    .action(async (file, options) => {
+      const { loadCriteriaFile } = await import('./criteria.ts');
+      const { evaluateMesh } = await import('./evaluate.ts');
+      const loadedCriteria = await loadCriteriaFile(resolve(options.criteria));
+      const glbBytes = new Uint8Array(await readFile(resolve(file)));
+      const project = options.project !== undefined ? await (await import('./storage.ts')).loadProject(options.project) : undefined;
+      const inspections = options.inspection !== undefined ? await readInspectionFile(options.inspection) : undefined;
+      const report = await evaluateMesh(glbBytes, loadedCriteria, {
+        ...(project ? { project } : {}),
+        ...(inspections ? { inspections } : {}),
+        ...(options.renderDir !== undefined ? { renderDir: resolve(options.renderDir) } : {}),
+      });
+      process.stdout.write(`${options.json ? JSON.stringify(report) : JSON.stringify(report, null, 2)}\n`);
+      if (!report.ok && !options.warnOnly) process.exitCode = 1;
+    });
+  program.command('improve [file]').description('Iteratively improve a mesh against an immutable acceptance criteria file')
+    .requiredOption('--criteria <file>', 'Criteria JSON file (treated as immutable)')
+    .requiredOption('--out <directory>', 'Output directory for iteration snapshots, final model and report')
+    .option('--project <file>', 'Input project JSON (or use global --workspace <dir> or positional <file> GLB)')
+    .option('--max-iterations <count>', 'Maximum improvement iterations', '5')
+    .option('--stall-limit <count>', 'Consecutive non-improving iterations before stopping', '2')
+    .option('--strategy <mode>', 'auto or command', 'auto')
+    .option('--improver-cmd <command>', 'External agent/repair command when --strategy command')
+    .option('--inspection <file>', 'Optional JSON map of visual-rubric inspection verdicts')
+    .option('--present', 'Also generate user acceptance presentation in <out>/presentation')
+    .option('--views <list>', 'Comma-separated presentation views', 'front,side,back,top,perspective')
+    .option('--warn-only', 'Exit 0 even if final evaluation fails')
+    .action(async (file, options, command) => {
+      if (program.getOptionValueSource('url') === 'cli') {
+        cliArgumentError('--url is not supported by improve; supply a GLB <file>, --project, or --workspace');
+      }
+      const hasFile = file !== undefined;
+      const hasProject = options.project !== undefined;
+      const hasWorkspace = program.opts().workspace !== undefined;
+      if ((hasFile ? 1 : 0) + (hasProject ? 1 : 0) + (hasWorkspace ? 1 : 0) !== 1) {
+        cliArgumentError('improve requires exactly one input source: positional <file> GLB, --project <file>, or global --workspace <directory>');
+      }
+      if (!String(options.out).trim()) cliArgumentError('--out must be a non-empty directory path');
+      const strategyRaw = String(options.strategy);
+      const strategy: 'auto' | 'command' = strategyRaw === 'auto' || strategyRaw === 'command'
+        ? strategyRaw
+        : cliArgumentError('--strategy must be auto or command');
+      const hasImproverCmd = options.improverCmd !== undefined && String(options.improverCmd).trim().length > 0;
+      if (strategy === 'command' && !hasImproverCmd) {
+        cliArgumentError('--improver-cmd is required when --strategy is command');
+      }
+      if (strategy !== 'command' && options.improverCmd !== undefined) {
+        cliArgumentError('--improver-cmd can only be used with --strategy command');
+      }
+      const maxIterations = parsePositiveIntOption(String(options.maxIterations), '--max-iterations');
+      const stallLimit = parsePositiveIntOption(String(options.stallLimit), '--stall-limit');
+      const presentationViews = (options.present || command.getOptionValueSource('views') === 'cli')
+        ? await parseViewsOption(String(options.views))
+        : undefined;
+
+      const { loadCriteriaFile } = await import('./criteria.ts');
+      const { runImprovementLoop } = await import('./improve.ts');
+      const loadedCriteria = await loadCriteriaFile(resolve(options.criteria));
+      const inspections = options.inspection !== undefined ? await readInspectionFile(options.inspection) : undefined;
+      const project = hasProject ? await (await import('./storage.ts')).loadProject(options.project) : undefined;
+      const glbBytes = hasFile ? new Uint8Array(await readFile(resolve(file))) : undefined;
+      const workspaceDir = hasWorkspace ? resolve(program.opts().workspace) : undefined;
+      const expectRevision = program.opts().expectRevision as number | undefined;
+
+      const report = await runImprovementLoop({
+        criteria: loadedCriteria,
+        outDir: resolve(options.out),
+        ...(project ? { project } : {}),
+        ...(workspaceDir ? { workspaceDir } : {}),
+        ...(expectRevision !== undefined ? { expectRevision } : {}),
+        ...(glbBytes ? { glbBytes } : {}),
+        strategy,
+        ...(hasImproverCmd ? { improverCommand: String(options.improverCmd) } : {}),
+        maxIterations,
+        stallLimit,
+        ...(inspections ? { evaluateOptions: { inspections } } : {}),
+      });
+      if (options.present) {
+        const { generatePresentation } = await import('./presentation.ts');
+        const presentation = await generatePresentation({
+          glbPath: report.finalMeshPath,
+          evaluation: report.finalEvaluation,
+          improvement: report,
+          outDir: resolve(options.out, 'presentation'),
+          views: presentationViews,
+        });
+        process.stdout.write(`${JSON.stringify({ ...report, presentation }, null, 2)}\n`);
+      } else {
+        process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+      }
+      if (!report.ok && !options.warnOnly) process.exitCode = 1;
+    });
+  program.command('present <file>').description('Generate a user acceptance presentation bundle with multi-view renders and interactive 3D index.html')
+    .requiredOption('--out <directory>', 'Output directory for presentation bundle')
+    .option('--criteria <file>', 'Criteria JSON file to evaluate <file> against')
+    .option('--evaluation <file>', 'Pre-computed EvaluationReport JSON file')
+    .option('--improvement <file>', 'Optional ImproveReport JSON file')
+    .option('--views <list>', 'Comma-separated views', 'front,side,back,top,perspective')
+    .option('--size <pixels>', 'Square render size in pixels', '640')
+    .option('--project <file>', 'Optional project JSON when evaluating with --criteria')
+    .option('--inspection <file>', 'Optional visual-rubric verdicts when evaluating with --criteria')
+    .action(async (file, options) => {
+      const hasCriteria = options.criteria !== undefined;
+      const hasEvaluation = options.evaluation !== undefined;
+      if (hasCriteria === hasEvaluation) {
+        cliArgumentError('present requires exactly one of --criteria or --evaluation');
+      }
+      if (hasEvaluation && (options.project !== undefined || options.inspection !== undefined)) {
+        cliArgumentError('--project and --inspection cannot be used with --evaluation');
+      }
+      if (!String(options.out).trim()) cliArgumentError('--out must be a non-empty directory path');
+      const views = await parseViewsOption(String(options.views));
+      const sizeRaw = String(options.size).trim();
+      const size = /^\d+$/.test(sizeRaw) ? Number(sizeRaw) : Number.NaN;
+      if (!Number.isSafeInteger(size) || size < 128 || size > 2048) {
+        cliArgumentError(`--size must be an integer from 128 to 2048 (got ${String(options.size)})`);
+      }
+      const { generatePresentation } = await import('./presentation.ts');
+      let criteria;
+      let project: Project | undefined;
+      let inspections;
+      let evaluation;
+      if (hasCriteria) {
+        const { loadCriteriaFile } = await import('./criteria.ts');
+        criteria = await loadCriteriaFile(resolve(options.criteria));
+        if (options.project !== undefined) project = await (await import('./storage.ts')).loadProject(options.project);
+        if (options.inspection !== undefined) inspections = await readInspectionFile(options.inspection);
+      } else {
+        const rawEval = JSON.parse(await readFile(resolve(options.evaluation), 'utf8')) as Record<string, unknown>;
+        if (!rawEval || typeof rawEval !== 'object' || rawEval.format !== 'agent-meshes/evaluation/1' || !Array.isArray(rawEval.results)) {
+          throw Object.assign(new Error('--evaluation file must be a valid agent-meshes/evaluation/1 report'), { code: 'VALIDATION_ERROR' });
+        }
+        evaluation = rawEval as unknown as import('./evaluate.ts').EvaluationReport;
+      }
+      let improvement;
+      if (options.improvement !== undefined) {
+        const rawImp = JSON.parse(await readFile(resolve(options.improvement), 'utf8')) as Record<string, unknown>;
+        if (!rawImp || typeof rawImp !== 'object' || rawImp.format !== 'agent-meshes/improve/1' || !Array.isArray(rawImp.iterations)) {
+          throw Object.assign(new Error('--improvement file must be a valid agent-meshes/improve/1 report'), { code: 'VALIDATION_ERROR' });
+        }
+        improvement = rawImp as unknown as import('./improve.ts').ImproveReport;
+      }
+      const result = await generatePresentation({
+        glbPath: resolve(file),
+        outDir: resolve(options.out),
+        views,
+        size,
+        ...(criteria ? { criteria, evaluateOptions: { ...(project ? { project } : {}), ...(inspections ? { inspections } : {}) } } : { evaluation }),
+        ...(improvement ? { improvement } : {}),
+      });
+      process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+    });
   try {
     await program.parseAsync(args);
   } catch (error) {

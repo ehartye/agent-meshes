@@ -555,6 +555,22 @@ also requires identical bytes).
 
 `node scripts/check-animated-build.mjs` exercises rendered builds and offline exported playback. `node scripts/check-animation-browser.mjs` then verifies scrubbing, key recording and pose editing in the workbench. These write ignored evidence under `artifacts/`.
 
+### Structured acceptance, improvement & presentation
+
+Define repeatable `agent-meshes/criteria/1` acceptance criteria across `technical`, `visual`, and `deformation` checks, run an iterative improvement loop against the immutable criteria, and bundle multi-view renders with an offline interactive 3D review page:
+
+```powershell
+node scripts/agent-meshes.mjs evaluate model.glb --criteria criteria.json --project model.mesh.json --inspection inspection.json
+node scripts/agent-meshes.mjs improve --project model.mesh.json --criteria criteria.json --out artifacts/improve-run --present
+node scripts/agent-meshes.mjs present model.glb --criteria criteria.json --out artifacts/presentation --views front,side,back,top,perspective --size 640
+```
+
+- **`evaluate <file>`**: Evaluates a GLB against `--criteria <file>` (with optional `--project`, `--inspection`, `--render-dir`, `--warn-only`, `--json`), returning structured per-criterion `pass`/`fail` findings without silent omissions and exiting `1` when any required criterion fails.
+- **`improve [file]`**: Runs evaluate → improve → re-evaluate iterations against an immutable `--criteria <file>` using built-in repairs (`--strategy auto`, for `--project` or `--workspace`) or an external command (`--strategy command --improver-cmd ...`), halting cleanly on `all-passed`, `stalled`, `max-iterations`, `unrecoverable`, or `criteria-mutated`. Pass `--present` to also write `<out>/presentation`.
+- **`present <file>`**: Captures multi-view PNGs (`views/*.png`) and writes `evaluation.json`, optional `improvement.json`, `presentation.json`, and a self-contained `index.html` with interactive Three.js orbit/clip/morph inspection, per-criterion findings, and the rendered multi-view gallery.
+
+See the [acceptance workflow guide](docs/acceptance-workflow.md) for the criteria schema, inspection format, stopping conditions, and presentation artifacts.
+
 ## Optional Blender stage
 
 Blender 5.2 LTS (5.2.x) is the supported series, verified on 5.2.2; any other version is rejected before work starts with a message naming the version found. Discovery tries `AGENT_MESHES_BLENDER`, then a portable copy under `~/.agent-meshes/blender/*` or `~/tools/blender/*`, then the usual system installs, then `PATH`, and reads each candidate's `--version` before using it. Without `AGENT_MESHES_BLENDER`, an unsupported candidate is skipped and the next one is tried; if no candidate qualifies, the command stops with the error code `BLENDER_UNSUPPORTED_VERSION`, a message that names the version found, the series required and https://www.blender.org/download/. There is no override variable. `AGENT_MESHES_BLENDER` naming an unsupported or unreadable executable is an error and never falls back to another install. A Windows Store alias counts as unsupported because its version cannot be read; set `AGENT_MESHES_BLENDER` to a portable 5.2.x copy instead. `node scripts/setup.js --check` reports `blender`, `blenderSource`, `blenderVersion`, `blenderRequired` (`5.2 LTS`) and `blenderSupported`, and fails when the Blender it finds is unsupported.
