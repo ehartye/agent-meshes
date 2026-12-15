@@ -1,6 +1,7 @@
 ---
 name: mesh-quality-review
-description: Review a finished 3D model for reference fidelity, anatomy, construction and deformation. Use after building, to compare renders against a reference or brief, for a 360-degree or head-to-toe quality check, repeated visual defects, clothing intersections, when the anatomy looks wrong in the renders, or for a deliberate pre-delivery art review ("go over this model before I hand it off"). Fixing the form while modeling is mesh-believable.
+description: Review a finished 3D model for reference fidelity, anatomy, construction and deformation, or define structured acceptance criteria (agent-meshes/criteria/1), run iterative mesh evaluation and repair loops (evaluate, improve), and bundle multi-view renders with an interactive 3D sign-off page (present). Use after building, to compare renders against a reference or brief, for a 360-degree or head-to-toe quality check, clothing intersections, pre-delivery art review, or repeatable mesh acceptance gates and sign-off packets. Fixing form while modeling is mesh-believable; build.json budgets and engine import checks are mesh-build.
+when_to_use: Use when asked to review a finished model ("go over this model before I hand it off"), compare renders to a reference, find garment or clothing intersections across clips (check-garments), define structured mesh acceptance or eval criteria (criteria.json), evaluate a GLB with pass/fail findings (mesh evaluate), iteratively improve or auto-repair a mesh against fixed criteria until it passes (mesh improve), or present an evaluated mesh with multi-view renders and an interactive 3D viewer for owner acceptance (mesh present).
 ---
 
 # Inspect the whole model against its intent
@@ -78,6 +79,10 @@ the managed launcher (`mesh`, see [mesh-setup](../mesh-setup/SKILL.md)).
   by side, by clip phase, with a skeleton overlay: compare skeletons to find retargeting errors, then surfaces to find weight errors.
 - `scripts/review-model.mjs` (the capture helper above) lives in the setup runtime root, the `runtimeRoot` that `mesh-setup`
   reports under `~/.agent-meshes/releases/`; run it from there. `compare-rigs.mjs` is in the same folder.
+- For structured technical, visual and deformation acceptance (`agent-meshes/criteria/1`), use
+  `mesh evaluate model.glb --criteria criteria.json`, iterate with `mesh improve --project model.mesh.json --criteria criteria.json --out <dir> --present`
+  (treating the criteria file as fixed), and bundle multi-view renders plus an offline interactive 3D review page with
+  `mesh present model.glb --criteria criteria.json --out <dir>`. See [structured acceptance criteria](references/acceptance-criteria.md).
 
 ## Record, repair and recheck
 
