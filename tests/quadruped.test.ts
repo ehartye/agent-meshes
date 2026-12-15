@@ -180,17 +180,19 @@ for (const species of ['equine', 'vulpine'] as const) it(`${species} gallop pitc
   for (const gait of ['walk', 'trot']) for (const row of legSamples(species, gait, 60)) expect(row.pitch).toBe(0);
 });
 
-it('equine shell preserves hard hoof soles and distinct hair outside the continuous skin', () => {
-  const project = createCreature('equine', { gaits: ['walk', 'gallop'], shell: true });
+it('equine defaults to a fur-textured smooth skin with hard hoof soles, forelock, and distinct hair, while shell: false opts out', () => {
+  const project = createCreature('equine', { gaits: ['walk', 'gallop'] });
   expect(project.shells).toHaveLength(1);
+  expect(project.shells![0].name).toBe('skin');
+  expect(project.shells![0].pattern?.type).toBe('fur');
   expect(project.parts.every(p => p.binding?.type === 'rigid')).toBe(true);
   expect(project.parts.filter(p => p.name.endsWith('_foot')).every(p => p.geometry.type === 'lathe')).toBe(true);
-  expect(createCreature('equine').shells ?? []).toEqual([]);
+  expect(createCreature('equine', { shell: false }).shells ?? []).toEqual([]);
   const built = buildScene(project);
   try {
     const meshes: string[] = []; built.root.traverse(o => { if (o instanceof SkinnedMesh) meshes.push(o.name); });
     expect(meshes).toContain('skin');
-    expect(meshes).toEqual(expect.arrayContaining(['mane', 'tail_hair', 'ear_L', 'ear_R', 'leg_L_front_foot', 'leg_R_rear_foot']));
+    expect(meshes).toEqual(expect.arrayContaining(['mane', 'forelock', 'tail_hair', 'ear_L', 'ear_R', 'leg_L_front_foot', 'leg_R_rear_foot']));
     // A closed, level sole must survive meshing rather than become a rounded skin blob.
     for (const name of meshes.filter(n => n.endsWith('_foot'))) {
       const foot = built.root.getObjectByName(name) as SkinnedMesh;
@@ -229,7 +231,7 @@ it('shelled equine back is one continuous surface: no differently coloured trunk
   for (const part of trunk) expect(part.color).toBe(body.color);
   expect(project.parts.map(p => p.name)).not.toContain('back_highlight');
   // The unshelled horse keeps its highlight stripe on top of the primitives.
-  expect(createCreature('equine').parts.map(p => p.name)).toContain('back_highlight');
+  expect(createCreature('equine', { shell: false }).parts.map(p => p.name)).toContain('back_highlight');
 });
 
 it('vulpine defaults to one smooth fur-textured skin shell with crisp facial details and 4-toed digitigrade paws, while shell: false opts out', () => {
