@@ -96,14 +96,14 @@ export function createQuadruped(species: Species, name: string, gaits: readonly 
     points.forEach((point, index) => {
       project.bones.push({ name: names[index], parent: index ? names[index - 1] : 'root', position: index ? tuple(v(point).sub(v(points[index - 1]))) : point, rotation: [...identity], pose: [...identity] });
       const width = index === 0 ? (horse ? 0.25 : 0.20) : index === 1 ? (horse ? 0.16 : 0.12) : 0.09;
-      const color = index < 2 ? (horse ? '#aa7149' : '#c76f43') : '#463c40';
+      const color = horse ? (index < 2 ? '#aa7149' : '#463c40') : (index === 0 ? '#c86432' : '#352c30');
       if (index < points.length - 1) {
         const end = points[index + 1], direction = v(end).sub(v(point)), length = direction.length();
         project.parts.push({ name: `${prefix}_${['upper', 'shin', 'cannon', 'pastern'][index]}`, geometry: { type: 'capsule', size: [width, length, width], segments: 10 }, position: tuple(v(point).add(v(end)).multiplyScalar(0.5)), rotation: new Quaternion().setFromUnitVectors(new Vector3(0, 1, 0), direction.normalize()).toArray() as Quat, scale: [1, 1, 1], color, parent: null, binding: index === 0 && !options.shell ? { type: 'linear', bones: [names[0], names[1]], axis: 'y', range: [length * 0.1, length * 0.48] } : { type: 'rigid', bone: names[index] } });
         project.parts.push({ name: `${names[index]}_cover`, geometry: { type: 'sphere', size: [width, width, width], segments: 10 }, position: point, rotation: [...identity], scale: [1, 1, 1], color, parent: null, binding: { type: 'rigid', bone: names[index] } });
       } else {
         const hoof = horse && options.shell;
-        project.parts.push({ name: `${prefix}_foot`, geometry: hoof ? { type: 'lathe', size: [0.19, 0.15, 0.21], segments: 16, profile: [[0.42, -0.5], [0.5, -0.1], [0.44, 0.3], [0.28, 0.5]] } : { type: horse ? 'box' : 'sphere', size: horse ? [0.17, 0.17, 0.23] : [0.18, 0.17, 0.26], segments: 10 }, position: [point[0], hoof ? 0.075 : point[1], point[2] + 0.025], rotation: [...identity], scale: [1, 1, 1], color: '#463c40', parent: null, binding: { type: 'rigid', bone: names[index] } });
+        project.parts.push({ name: `${prefix}_foot`, geometry: hoof ? { type: 'lathe', size: [0.19, 0.15, 0.21], segments: 16, profile: [[0.42, -0.5], [0.5, -0.1], [0.44, 0.3], [0.28, 0.5]] } : { type: horse ? 'box' : 'sphere', size: horse ? [0.17, 0.17, 0.23] : [0.13, 0.11, 0.18], segments: 10 }, position: [point[0], hoof ? 0.075 : (horse ? point[1] : 0.056), point[2] + (horse ? 0.025 : 0.02)], rotation: [...identity], scale: [1, 1, 1], color: horse ? '#463c40' : '#352c30', parent: null, binding: { type: 'rigid', bone: names[index] } });
       }
     });
   }
@@ -113,7 +113,7 @@ export function createQuadruped(species: Species, name: string, gaits: readonly 
     project.parts = project.parts.filter(part => part.name !== 'back_highlight');
     if (horse) refineEquineSkin(project);
     // Small details and hard material boundaries must not dissolve into the flesh field.
-    const separate = horse ? /eye|glint|nostril|^mane$|^blaze$|^ear_|^tail_hair$|_foot$/ : /eye|glint|nostril/;
+    const separate = horse ? /eye|glint|nostril|^mane$|^blaze$|^ear_|^tail_hair$|_foot$/ : /eye|glint|^nose$|^ear_|^tail_tip$|_foot$/;
     const skin = project.parts.filter(part => !separate.test(part.name)).map(part => part.name);
     project.shells = [{ name: 'skin', parts: skin, blend: horse ? 0.04 : 0.05, resolution: horse ? 96 : 72 }];
   }

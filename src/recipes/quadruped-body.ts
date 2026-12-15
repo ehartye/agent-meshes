@@ -17,28 +17,48 @@ export function addQuadrupedBody(project: Project, species: 'equine' | 'vulpine'
     const center = new Vector3(...from).add(new Vector3(...to)).multiplyScalar(0.5).toArray() as Vec3;
     part(name, 'capsule', [width, direction.length(), depth], center, color, joint, new Quaternion().setFromUnitVectors(new Vector3(0, 1, 0), direction.normalize()).toArray() as Quat);
   }
+  function lathe(name: string, size: Vec3, position: Vec3, color: string, profile: [number, number][], joint = 'root', orient: Quat = identity, segments = 14) {
+    project.parts.push({ name, geometry: { type: 'lathe', size, segments, profile }, position, rotation: [...orient], scale: [1, 1, 1], color, parent: null, binding: { type: 'rigid', bone: joint } });
+  }
+  function alignY(dir: Vec3): Quat {
+    return new Quaternion().setFromUnitVectors(new Vector3(0, 1, 0), new Vector3(...dir).normalize()).toArray() as Quat;
+  }
   if (species === 'vulpine') {
-    const rust = '#c76f43', dark = '#463c40', cream = '#f1d6aa', gold = '#e5a45b';
-    part('body', 'sphere', [0.83, 0.66, 1.38], [0, 1.04, -0.13], rust);
-    part('chest_fur', 'sphere', [0.67, 0.76, 0.63], [0, 1.04, 0.40], cream);
-    part('back_mantle', 'sphere', [0.69, 0.29, 1.15], [0, 1.27, -0.17], gold);
-    bone('head', [0, 1.29, 0.58]);
-    part('neck_ruff', 'sphere', [0.59, 0.56, 0.58], [0, 1.27, 0.61], rust, 'head');
-    part('head_shape', 'sphere', [0.68, 0.56, 0.70], [0, 1.55, 0.86], rust, 'head');
-    part('muzzle', 'sphere', [0.43, 0.30, 0.49], [0, 1.43, 1.15], cream, 'head');
-    part('nose', 'sphere', [0.18, 0.14, 0.14], [0, 1.48, 1.40], dark, 'head');
+    const rust = '#c86432', dark = '#352c30', cream = '#f3dfc1', buff = '#e8be8b';
+    // Sculpted trunk with smooth continuous topline, tapered neck, tucked flank, and cream chest/belly.
+    part('body', 'sphere', [0.68, 0.58, 0.98], [0, 1.06, 0.00], rust);
+    part('chest', 'sphere', [0.68, 0.60, 0.62], [0, 1.05, 0.38], rust);
+    part('chest_fur', 'sphere', [0.50, 0.56, 0.48], [0, 0.99, 0.50], cream);
+    part('loin', 'sphere', [0.62, 0.52, 0.72], [0, 1.08, -0.30], rust);
+    part('haunches', 'sphere', [0.70, 0.54, 0.60], [0, 1.05, -0.54], rust);
+    part('underbelly', 'sphere', [0.42, 0.24, 0.86], [0, 0.84, -0.02], cream);
+    lathe('neck_base', [0.52, 0.48, 0.54], [0, 1.285, 0.585], rust, [[0.48, -0.5], [0.44, -0.15], [0.37, 0.20], [0.30, 0.5]], 'root', alignY([0, 0.33, 0.29]), 14);
+    lathe('throat_fur', [0.38, 0.44, 0.34], [0, 1.22, 0.68], cream, [[0.48, -0.5], [0.42, -0.10], [0.32, 0.25], [0.22, 0.5]], 'root', alignY([0, 0.34, 0.24]), 12);
+    bone('head', [0, 1.34, 0.66]);
+    part('head_shape', 'sphere', [0.62, 0.48, 0.64], [0, 1.51, 0.85], rust, 'head');
+    lathe('snout_bridge', [0.34, 0.50, 0.24], [0, 1.45, 1.15], rust, [[0.48, -0.5], [0.44, -0.15], [0.30, 0.20], [0.16, 0.44], [0.06, 0.5]], 'head', alignY([0, -0.14, 1]));
+    lathe('muzzle', [0.32, 0.46, 0.20], [0, 1.39, 1.13], cream, [[0.46, -0.5], [0.42, -0.10], [0.28, 0.25], [0.14, 0.45], [0.05, 0.5]], 'head', alignY([0, -0.06, 1]));
+    part('nose', 'sphere', [0.11, 0.085, 0.09], [0, 1.425, 1.40], dark, 'head');
     for (const side of [-1, 1]) {
       const s = side < 0 ? 'L' : 'R';
-      part(`ear_${s}`, 'cone', [0.30, 0.57, 0.28], [side * 0.24, 1.94, 0.76], dark, 'head', rotation([0, 0, 1], -side * 0.18));
-      part(`ear_inner_${s}`, 'cone', [0.16, 0.36, 0.06], [side * 0.25, 1.94, 0.895], gold, 'head', rotation([0, 0, 1], -side * 0.18));
-      part(`cheek_${s}`, 'sphere', [0.29, 0.26, 0.37], [side * 0.26, 1.39, 0.91], cream, 'head');
-      part(`eye_${s}`, 'sphere', [0.10, 0.12, 0.055], [side * 0.22, 1.63, 1.126], dark, 'head');
-      part(`eye_glint_${s}`, 'sphere', [0.027, 0.03, 0.025], [side * 0.208, 1.653, 1.155], cream, 'head');
+      const earQuat = new Quaternion()
+        .setFromAxisAngle(new Vector3(0, 0, 1), -side * 0.22)
+        .multiply(new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), 0.12));
+      const earRot = earQuat.toArray() as Quat;
+      const earPos = new Vector3(side * 0.185, 1.88, 0.78);
+      const earInnerPos = new Vector3(0, -0.04, 0.026).applyQuaternion(earQuat).add(earPos);
+      lathe(`ear_${s}`, [0.26, 0.52, 0.13], earPos.toArray() as Vec3, dark, [[0.26, -0.5], [0.48, -0.22], [0.42, 0.05], [0.24, 0.32], [0.04, 0.5]], 'head', earRot, 12);
+      lathe(`ear_inner_${s}`, [0.16, 0.35, 0.09], earInnerPos.toArray() as Vec3, buff, [[0.20, -0.5], [0.46, -0.20], [0.38, 0.08], [0.18, 0.34], [0.03, 0.5]], 'head', earRot, 12);
+      lathe(`cheek_${s}`, [0.19, 0.34, 0.21], [side * 0.175, 1.415, 0.91], cream, [[0.06, -0.5], [0.34, -0.20], [0.46, 0.05], [0.32, 0.30], [0.06, 0.5]], 'head', alignY([side * 0.42, -0.18, -0.89]), 12);
+      part(`eye_${s}`, 'sphere', [0.076, 0.086, 0.084], [side * 0.140, 1.555, 1.088], dark, 'head');
+      part(`eye_glint_${s}`, 'sphere', [0.022, 0.024, 0.020], [side * 0.146, 1.572, 1.124], cream, 'head');
     }
-    bone('tail', [0, 1.1, -0.69]);
-    segment('tail_base', [0, 1.1, -0.69], [0, 1.40, -1.29], 0.35, rust, 'tail');
-    segment('tail_plume', [0, 1.36, -1.15], [0, 1.62, -1.65], 0.44, rust, 'tail');
-    segment('tail_tip', [0, 1.57, -1.52], [0, 1.76, -1.91], 0.3, cream, 'tail');
+    bone('tail', [0, 1.07, -0.73]);
+    const tailDir = new Vector3(0, 0.10, -1).normalize();
+    const tailRot = new Quaternion().setFromUnitVectors(new Vector3(0, 1, 0), tailDir).toArray() as Quat;
+    const tailAt = (dist: number): Vec3 => [0, 1.07 + tailDir.y * dist, -0.73 + tailDir.z * dist];
+    lathe('tail_brush', [0.38, 0.84, 0.38], tailAt(0.42), rust, [[0.28, -0.5], [0.46, -0.22], [0.50, 0.06], [0.44, 0.32], [0.34, 0.5]], 'tail', tailRot, 18);
+    lathe('tail_tip', [0.38, 0.44, 0.38], tailAt(1.04), cream, [[0.34, -0.5], [0.30, -0.15], [0.18, 0.20], [0.06, 0.42], [0.005, 0.5]], 'tail', tailRot, 18);
     return;
   }
 
