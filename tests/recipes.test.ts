@@ -48,9 +48,10 @@ for (const kind of creatureKinds) {
         mixer.setTime(clip.duration - 1e-6); built.root.updateMatrixWorld(true);
         ankles.forEach((bone, i) => expect(bone.getWorldPosition(new Vector3()).distanceTo(start[i])).toBeLessThan(0.0001));
         if (kind === 'biped' || kind === 'equine' || kind === 'vulpine') {
-          const part = project.parts.find(p => p.binding?.type === 'linear')!;
-          expect(part).toBeDefined();
-          const mesh = built.objects.get(part.name) as SkinnedMesh;
+          const mesh = (project.shells?.length
+            ? built.objects.get(project.shells[0].name)
+            : built.objects.get(project.parts.find(p => p.binding?.type === 'linear')!.name)) as SkinnedMesh;
+          expect(mesh).toBeDefined();
           const attribute = mesh.geometry.getAttribute('position');
           const vertex = (index: number) => mesh.applyBoneTransform(index, new Vector3().fromBufferAttribute(attribute, index));
           mixer.setTime(0); built.root.updateMatrixWorld(true);

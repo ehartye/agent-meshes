@@ -232,6 +232,24 @@ it('shelled equine back is one continuous surface: no differently coloured trunk
   expect(createCreature('equine').parts.map(p => p.name)).toContain('back_highlight');
 });
 
+it('vulpine defaults to one smooth continuous skin shell with crisp facial details and planted lathe paws, while shell: false opts out', () => {
+  const project = createCreature('vulpine');
+  expect(project.shells).toHaveLength(1);
+  expect(project.shells![0].name).toBe('skin');
+  expect(project.parts.filter(p => ['chest', 'loin', 'haunches', 'back_mantle'].includes(p.name))).toEqual([]);
+  expect(project.parts.filter(p => p.name.endsWith('_foot')).every(p => p.geometry.type === 'lathe')).toBe(true);
+  expect(createCreature('vulpine', { shell: false }).shells ?? []).toEqual([]);
+
+  const built = buildScene(project);
+  try {
+    const meshes: string[] = [];
+    built.root.traverse(o => { if (o instanceof SkinnedMesh) meshes.push(o.name); });
+    expect(meshes).toContain('skin');
+    expect(meshes).toEqual(expect.arrayContaining(['nose', 'ear_L', 'ear_R', 'ear_inner_L', 'ear_inner_R', 'eye_L', 'eye_R', 'leg_L_front_foot', 'leg_R_rear_foot']));
+    expect(meshes.length).toBeLessThanOrEqual(16);
+  } finally { built.dispose(); }
+});
+
 it('rejects an unknown gait name', () => {
   expect(() => createCreature('vulpine', { gaits: ['walk', 'canter'] })).toThrow(/Unknown vulpine gait: canter/);
 });
