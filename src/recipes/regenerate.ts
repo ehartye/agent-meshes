@@ -24,6 +24,7 @@ export function recipeIntent(kind: RecipeKindInput, options: CreatureOptions = {
   if (options.gaits?.length) stored.gaits = [...options.gaits];
   if (typeof options.speed === 'number' || filled(options.speed)) stored.speed = structuredClone(options.speed)!;
   if (options.shell) stored.shell = true;
+  else if (options.shell === false && (kind === 'equine' || kind === 'vulpine' || kind === 'quadruped')) stored.shell = false;
   if (options.gaitParams !== undefined) {
     const requested = options.gaits ?? defaultGaits(kind, options);
     const tunable = (kind === 'vulpine' || kind === 'quadruped') ? requested.filter(clip => Object.hasOwn(quadrupedGaits.vulpine, clip)) : requested;

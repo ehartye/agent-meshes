@@ -19,6 +19,14 @@ Author a strict JSON criteria file covering `technical`, `visual`, and `deformat
 | `visual` | `ground-contact`, `proportions`, `material-style`, `render-framing`, `render-part-visibility`, `visual-rubric` | Floor alignment, width/depth ratios & X-symmetry, named/color/roughness/metalness/inward-lathe rules, Chromium ID-render framing & part pixel visibility, rubric-based visual inspection |
 | `deformation` | `clip-quality`, `garment-penetration`, `face-contract`, `pose-deformation` | Loop seams/velocity spikes/foot planting, garment interpenetrations, `arkit-face/1` contract, posed displacement/bounds/inverted-triangle checks |
 
+### Organic cohesion default
+
+For organic creatures and characters, include these baseline checks in `criteria.json` so unshelled primitive assemblies and floating attachments fail automatically:
+
+- **`required-nodes`:** Require the continuous `skin` shell node alongside crisp exterior features (e.g. eyes, ears, hooves/paws, mane/tail).
+- **`geometry-budget`:** Cap `maxMeshes` tightly (e.g. `<= 25`) so a raw 50+ primitive blockout cannot slip through.
+- **`visual-rubric`:** Explicitly require a continuous fused silhouette (no exposed sphere/capsule joints), seated eyes/ears/nostrils/feet with zero floating gaps, and believable surface breakup (directional fur/coat texture + silhouette tufts rather than flat clay or lumpy vertex noise).
+
 ## 2. Evaluate (`mesh evaluate`)
 
 Run via the managed launcher (`mesh`, see [mesh-setup](../../mesh-setup/SKILL.md)):

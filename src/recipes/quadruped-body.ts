@@ -91,7 +91,12 @@ export function addQuadrupedBody(project: Project, species: 'equine' | 'vulpine'
     return;
   }
 
-  const chestnut = '#a56743', warm = '#c68c58', dark = '#3d3030', cream = '#ead9b2';
+  const chestnut = '#a56743', warm = '#c68c58', dark = '#2a2225', cream = '#ead9b2';
+  const coatFinish: Material = { metalness: 0, roughness: 0.74 };
+  const hairFinish: Material = { metalness: 0, roughness: 0.78 };
+  const eyeFinish: Material = { metalness: 0, roughness: 0.12 };
+  const nostrilFinish: Material = { metalness: 0, roughness: 0.45 };
+  const horsehairPattern = { type: 'fur' as const, color: '#46383b', size: 0.04, axis: 'y' as const };
   part('body', 'sphere', [0.82, 0.85, 1.72], [0, 1.55, -0.10], chestnut);
   part('chest', 'sphere', [0.73, 0.86, 0.64], [0, 1.53, 0.55], chestnut);
   part('haunches', 'sphere', [0.87, 0.80, 0.70], [0, 1.58, -0.68], chestnut);
@@ -101,19 +106,30 @@ export function addQuadrupedBody(project: Project, species: 'equine' | 'vulpine'
   segment('neck_crest', [0, 1.88, 0.64], [0, 2.39, 0.99], 0.35, warm, 'root', 0.44);
   segment('mane', [0, 1.89, 0.36], [0, 2.45, 0.86], 0.13, dark, 'root', 0.27);
   bone('head', [0, 2.34, 1.01]);
-  part('head_shape', 'sphere', [0.38, 0.48, 0.43], [0, 2.36, 1.11], chestnut, 'head');
-  segment('long_face', [0, 2.35, 1.18], [0, 2.00, 1.51], 0.33, chestnut, 'head', 0.37);
-  part('muzzle', 'sphere', [0.39, 0.28, 0.35], [0, 1.99, 1.52], dark, 'head');
-  part('nose', 'sphere', [0.25, 0.18, 0.075], [0, 2.03, 1.675], dark, 'head');
-  segment('blaze', [0, 2.44, 1.25], [0, 2.12, 1.52], 0.085, cream, 'head', 0.025);
-  part('forelock', 'cone', [0.21, 0.33, 0.20], [0, 2.48, 1.17], dark, 'head', rotation([1, 0, 0], Math.PI));
+  part('head_shape', 'sphere', [0.44, 0.50, 0.48], [0, 2.36, 1.12], chestnut, 'head', identity, 16);
+  segment('long_face', [0, 2.35, 1.18], [0, 2.00, 1.51], 0.34, chestnut, 'head', 0.38);
+  part('muzzle', 'sphere', [0.39, 0.28, 0.36], [0, 1.99, 1.52], dark, 'head', identity, 14);
+  part('nose', 'sphere', [0.25, 0.18, 0.075], [0, 2.03, 1.675], dark, 'head', identity, 12);
+  segment('blaze', [0, 2.455, 1.270], [0, 2.135, 1.545], 0.085, cream, 'head', 0.045);
+  project.parts.at(-1)!.material = { ...coatFinish };
+  lathe('forelock', [0.16, 0.34, 0.12], [0, 2.57, 1.21], dark, [[0.01, -0.5], [0.46, -0.25], [0.48, 0.05], [0.28, 0.32], [0.06, 0.48], [0.01, 0.5]], 'head', alignY([0, -0.72, 0.69]), 14);
+  project.parts.at(-1)!.material = { ...hairFinish };
+  project.parts.at(-1)!.pattern = { ...horsehairPattern };
   for (const side of [-1, 1]) {
     const s = side < 0 ? 'L' : 'R';
-    part(`ear_${s}`, 'cone', [0.15, 0.39, 0.17], [side * 0.15, 2.65, 0.99], chestnut, 'head', rotation([0, 0, 1], -side * 0.15));
-    part(`ear_inner_${s}`, 'cone', [0.08, 0.25, 0.035], [side * 0.15, 2.65, 1.075], cream, 'head', rotation([0, 0, 1], -side * 0.15));
-    part(`eye_${s}`, 'sphere', [0.047, 0.09, 0.11], [side * 0.187, 2.39, 1.22], dark, 'head');
-    part(`eye_glint_${s}`, 'sphere', [0.016, 0.024, 0.025], [side * 0.210, 2.415, 1.245], cream, 'head');
-    part(`nostril_${s}`, 'sphere', [0.025, 0.077, 0.10], [side * 0.186, 2.04, 1.58], '#221f24', 'head');
+    const earQuat = new Quaternion()
+      .setFromAxisAngle(new Vector3(0, 0, 1), -side * 0.18)
+      .multiply(new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), 0.10));
+    const earRot = earQuat.toArray() as Quat;
+    const earPos = new Vector3(side * 0.145, 2.64, 0.99);
+    const earInnerPos = new Vector3(0, -0.035, 0.022).applyQuaternion(earQuat).add(earPos);
+    lathe(`ear_${s}`, [0.15, 0.33, 0.11], earPos.toArray() as Vec3, chestnut, [[0.01, -0.5], [0.42, -0.32], [0.48, -0.05], [0.28, 0.28], [0.04, 0.48], [0.01, 0.5]], 'head', earRot, 16);
+    project.parts.at(-1)!.material = { ...coatFinish };
+    lathe(`ear_inner_${s}`, [0.085, 0.22, 0.045], earInnerPos.toArray() as Vec3, cream, [[0.01, -0.5], [0.42, -0.32], [0.48, -0.05], [0.28, 0.28], [0.04, 0.48], [0.01, 0.5]], 'head', earRot, 14);
+    project.parts.at(-1)!.material = { ...coatFinish };
+    part(`eye_${s}`, 'sphere', [0.075, 0.092, 0.102], [side * 0.190, 2.385, 1.212], '#1e191c', 'head', identity, 14, eyeFinish);
+    part(`eye_glint_${s}`, 'sphere', [0.021, 0.025, 0.025], [side * 0.218, 2.405, 1.242], cream, 'head', identity, 12, eyeFinish);
+    part(`nostril_${s}`, 'sphere', [0.036, 0.068, 0.085], [side * 0.142, 2.025, 1.622], '#1d191d', 'head', identity, 12, nostrilFinish);
   }
   bone('tail', [0, 1.78, -0.98]);
   segment('tail_base', [0, 1.78, -0.98], [0, 1.46, -1.17], 0.17, chestnut, 'tail');

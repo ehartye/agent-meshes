@@ -75,6 +75,14 @@ and lists the valid ones. Coordinates are meters, +Y up, rotations are unit quat
 `[x,y,z,w]` or, easier, `rotationEuler: [x,y,z]` degrees (three.js XYZ order: world z first, then y,
 then x; positive angles are right-handed, so +x rotation takes +y toward +z). Give one, not both.
 
+## Organic vs. hard-surface defaults
+
+Choose construction by subject upfront—do not wait until a finished model looks segmented:
+
+- **Organic subjects (creatures, animals, characters, foliage):** Never ship exposed chains of spheres, capsules, or cylinders. Build axial masses (torso, neck, limbs, tail, ears, hooves) with continuous `lathe` profiles and fuse the primary body into one `shell.set` `skin` surface by default. Keep crisp features (eyes, nostrils, hooves, claws, teeth) and silhouette-breaking secondary masses (ears, mane, forelock, fur tufts, tail plume) outside the shell, seated cleanly into the body.
+- **Fur and coats:** Use procedural `pattern: { type: 'fur' }` (two-scale directional color/roughness/normal maps) paired with layered silhouette tufts (`lathe`/`prism`). Do not use 3D vertex-noise displacement for fur—it reads as lumpy clay or tree bark.
+- **Hard-surface props and tight mobile budgets (< 3,500 tris):** Use `lathe` (with `corners`), `prism`, and named shared materials rather than a voxel shell. See [mesh-believable](../mesh-believable/SKILL.md) for trade-offs.
+
 ## Operations
 
 Write operations to a JSON file as an array and apply them with `batch` (atomic, one undo step).
@@ -145,7 +153,7 @@ any hoofed animal is `equine`; a fox, dog, cat, wolf or any pawed animal is `vul
 ant or six-legged bug is `insectoid`; a spider is `arachnid`; a walking machine is `strandbeest`.
 Resize and recolor parts afterward to turn the fox into a cat or the horse into a deer. Options: `--gaits walk,trot,gallop`
 (quadrupeds; `walk,run` for the biped, with `--speed 0.99` or `--speed '{"walk":0.99,"run":3.5}'` to plant the stance foot at the speed your game moves the character), `--gait-params '{"walk":{"stride":0.4}}'`
-(biped, equine, vulpine, insectoid and arachnid; `stride`, `lift`, `bob` in metres, `stance` as a cycle fraction and `duration` in seconds per cycle, 0.3 to 4, per clip, keyed `tripod` or a `--leg-phases` key for the insectoid and `scuttle` for the arachnid; the biped refuses `duration` and takes `--speed`; the strandbeest refuses it; see [rigging](../mesh-rigging/SKILL.md#locomotion-that-reads-right) for the ranges and reach limits), `--shell` (quadrupeds; one smooth skin with lathe hooves), `--leg-phases <json>`
+(biped, equine, vulpine, insectoid and arachnid; `stride`, `lift`, `bob` in metres, `stance` as a cycle fraction and `duration` in seconds per cycle, 0.3 to 4, per clip, keyed `tripod` or a `--leg-phases` key for the insectoid and `scuttle` for the arachnid; the biped refuses `duration` and takes `--speed`; the strandbeest refuses it; see [rigging](../mesh-rigging/SKILL.md#locomotion-that-reads-right) for the ranges and reach limits), `--shell` (quadrupeds: one continuous smooth skin with sculpted hooves/paws; default on `equine` and `vulpine`, pass `{ shell: false }` only when an explicit raw primitive blockout is needed), `--leg-phases <json>`
 (insectoid; one clip per named set of six touchdown phases), `--pairs`, `--spacing`, `--patterns <json>`
 (strandbeest; Jansen's real linkage: `--pairs` counts crank positions, at most 5, and each position
 carries four legs, `leg_L_1f_*` front-facing and `leg_L_1b_*` back-facing on each side, so the feet
@@ -244,10 +252,11 @@ A game can build hulls with no shipped GLB: write a template (a Project plus a `
 ## Working method
 
 1. Sketch the model as a short list of named parts with rough sizes and positions in meters,
-   grounded at y = 0.
+   grounded at y = 0. For organic subjects, plan the fused `skin` shell members and crisp exterior
+   features upfront (see **Organic vs. hard-surface defaults** and [mesh-believable](../mesh-believable/SKILL.md)).
 2. Write the batch, dry-run it, apply it, then `inspect` to confirm names and counts.
 3. Export and verify (`export`, `verify`) or run an isolated build for renders; read
    [mesh-build](../mesh-build/SKILL.md). Look at the renders before calling the model done:
-   the validator proves structure, not looks. Read [mesh-believable](../mesh-believable/SKILL.md)
-   when the model looks blocky, floating or lumpy.
+   the validator proves structure, not looks. Use [mesh-believable](../mesh-believable/SKILL.md)
+   whenever silhouettes read as segmented primitives, floating pieces, or lumpy surfaces.
 4. Keep the batch files and any `build.json` in the project so the model is reproducible.

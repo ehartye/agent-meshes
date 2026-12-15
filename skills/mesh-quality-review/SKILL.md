@@ -45,14 +45,14 @@ Adapt this inventory to the actual anatomy or assembly of nonhuman creatures and
 
 | Region | Inspect against intent |
 | --- | --- |
-| Whole model | Silhouette, proportions, balance, identity and readability at delivery scale |
+| Whole model | Silhouette, proportions, balance, identity, organic cohesion (no exposed sphere/capsule primitive joints on creatures), and readability at delivery scale |
 | Head and hair | Facial features, eyes/lids, mouth, hairline coverage and hair attachments |
 | Neck and shoulders | Anatomical insertion, continuous collar edges, lapels, rear openings and fabric thickness |
 | Torso and layers | Body, waist and pelvis; jacket/bib/strap order, hems, closures, pockets, belt; crossings, floating pieces and body showing through |
 | Arms and hands | Joint bend location and clearance, palm, opposing thumb, separate plausible fingers, knuckles, nails and glove openings; both sides |
 | Hips and legs | Crotch volume, cuffs, inner-leg clearance and bend shape |
 | Feet and footwear | Heel/toe contact, boot opening and tongue, eyelets, believable lace routing and fastening; floating or cutting laces and soles |
-| Materials and detail | Color hierarchy, roughness, texture scale, seams, edges and intended asymmetry |
+| Materials and detail | Color hierarchy, roughness, texture scale, seams, edges, intended asymmetry, and coat/fur readability (directional hair grain + silhouette breakup, not lumpy vertex noise or flat clay) |
 
 For animation, inspect each clip at its start/end, key phases and extremes from front,
 both sides and rear where overlap matters. Compare suspect frames with the matching skeleton

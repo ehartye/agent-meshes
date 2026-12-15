@@ -23,20 +23,30 @@ launcher from `mesh-setup`; operation shapes are in
 
 ## 1. Silhouette first
 
-Block the model as a few large primitives that match the real silhouette from the front and the
+Block the model as a few large forms that match the real silhouette from the front and the
 side, at real-world scale in meters. Check proportions against a reference: a horse's body is
-about two heads long and its legs about as long as its body is deep. Then add secondary forms
-(neck, haunches, breast) as overlapping spheres and capsules, not as separate detached shapes.
-Render `front.png` and `side.png` and fix the silhouette before any detail.
+about two heads long and its legs about as long as its body is deep. Author primary axial masses
+(torso, neck, limbs, tail) with continuous `lathe` profiles and overlapping organic volumes that
+will fuse into a single `skin` shell—never leave an exposed chain of spheres or capsules as the
+final organic surface. Render `front.png` and `side.png` and fix the silhouette before any detail.
 
-## 2. Fuse with a shell
+## 2. Fuse organic bodies with a shell by default
 
-`shell.set` blends a list of parts into one surface with rounded, continuous transitions,
-useful for a continuous blockout. Fusion does not design anatomy or deformation topology;
-preserve intended planes, joints and negative spaces. Overlap members by roughly the `blend`
-distance; a member that does not touch or nearly touch its neighbor stays a bump. Keep crisp
-features (eyes, beak, hooves, buttons) as separate parts on top of the shell rather than inside
-it. Use one shell per organism; a rigid-bound shell is skinned automatically from its members.
+`shell.set` blends a list of parts into one continuous surface with smooth transitions and is the
+**default** for organic creatures, animals and soft characters (not an afterthought). Use
+`resolution: 88–96` for hero creatures and `48–64` for standard assets, tuning `colorBlend` so
+adjacent coat zones transition cleanly without muddy bands. Fusion does not design anatomy or
+deformation topology; preserve intended planes, joints and negative spaces. Overlap members by
+roughly the `blend` distance; a member that does not touch or nearly touch its neighbor stays a
+bump.
+
+Separate what belongs **inside** vs. **outside** the shell:
+- **Inside `skin`:** torso, chest, haunches, neck, skull/muzzle and upper limbs.
+- **Outside `skin`:** crisp hard features (eyes, nostrils, beak, hooves, claws, teeth) and
+  silhouette-breaking secondary masses (ears, mane, forelock, fur tufts, tail plume), authored as
+  `lathe` or `prism` parts and seated directly into the surface so nothing floats.
+
+Use one shell per organism; a rigid-bound shell is skinned automatically from its members.
 Holes and hollows come from `cut`: list a part (a cylinder through a torso, a sphere inside a
 bowl) and the shell subtracts it with the same blend instead of rendering it.
 
@@ -70,15 +80,21 @@ hangs in the air, so still look at the top and side renders. Skinned or animated
 (rest-pose gaps between moving parts are often intended); check them on the clip contact sheets.
 The lint is 0.15.0 and later; on an older release, look for floating pieces in the top and side renders.
 
-## 5. Render polish, then Blender if it earns it
+## 5. Surface craft, fur and Blender polish
 
 Renders already carry environment lighting, soft shadows and shell ambient occlusion. An
-`outline` in the viewer options gives an illustrated finish; inspect seams without it too. When the
-subject needs fur, feathers or a sculpted skin, add the `refine` block to `build.json`
-([mesh-build](../mesh-build/SKILL.md)): one subdivision level plus a small noise displacement
-(around 0.003 m, scale 0.04) limited with `only` to the shell. Lower the shell resolution first;
-a 96-cell shell subdivided once produces tens of thousands of vertices. Section 6 has measured
-triangle costs for shells and lathes.
+`outline` in the viewer options gives an illustrated finish; inspect seams without it too.
+
+- **Fur and animal coats:** Pair a continuous `skin` shell with procedural `pattern: { type: 'fur' }`
+  (two-scale clumped macro shading + fine directional guard-hair grain, matte-satin roughness
+  `0.74–0.90`, `metalness: 0`) and layered `lathe`/`prism` silhouette tufts (cheek ruffs, neck
+  ruff, mane, forelock, tail plume) that break the smooth contour. **Do not** use 3D vertex-noise
+  displacement to simulate fur—isotropic displacement on a shell reads as lumpy clay or tree bark.
+- **Rock, bark and sculpted stone:** Reserve the Blender `refine` block in `build.json`
+  ([mesh-build](../mesh-build/SKILL.md))—one subdivision level plus small noise displacement
+  (around 0.003 m, scale 0.04) limited with `only`—for rough mineral or bark surfaces, lowering
+  shell resolution first because a 96-cell shell subdivided once multiplies vertex count sharply.
+  Section 6 has measured triangle costs for shells and lathes.
 
 ## 6. Turned objects and triangle budgets
 
@@ -102,7 +118,7 @@ segments, a head at 76) rather than one lathe at 76.
 bevel instead of 1 added about 560 to a rook (3,440 to 4,000). Bake the budget in early with a per-feature count
 (`recipes/set-stats.mjs` after each build).
 
-**`shell.set` is the wrong tool under a mobile budget.** Resolution is a cell size (longest axis / resolution), not a
+**`shell.set` trade-offs under a tight mobile/prop budget (< 3,500 tris).** Resolution is a cell size (longest axis / resolution), not a
 quality knob, and nothing predicts the triangles. Measured: a bishop mitre (about 0.4 x 0.55 m, one member, one cut) was
 about 3,300 tris at resolution 22; a knight head shell about 1,600 at 24 (blobby) and about 3,300 at 32; the documented
 "good default" of 48 gives 10k+ for the same mitre, so cost rises about 3x for 2.2x the resolution. A smoothed knight at

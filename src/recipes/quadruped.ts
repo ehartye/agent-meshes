@@ -81,7 +81,7 @@ export function createQuadruped(species: Species, name: string, gaits?: readonly
   const isVulpineBehavior = (clip: string) => species === 'vulpine' && (vulpineBehaviorClips as readonly string[]).includes(clip);
   for (const gait of requestedClips) if (!Object.hasOwn(quadrupedGaits[species], gait) && !isVulpineBehavior(gait)) throw new Error(`Unknown ${species} gait: ${gait}`);
   const horse = species === 'equine';
-  const useShell = horse ? Boolean(options.shell) : (options.shell ?? true);
+  const useShell = options.shell ?? true;
   const project: Project = { version: 1, name, parts: [], bones: [{ name: 'root', parent: null, position: [0, 0, 0], rotation: [...identity], pose: [...identity] }], clips: [] };
   addQuadrupedBody(project, species);
   const legs: { names: string[]; points: Vec3[]; front: boolean; left: boolean }[] = [];
@@ -101,7 +101,7 @@ export function createQuadruped(species: Species, name: string, gaits?: readonly
     points.forEach((point, index) => {
       project.bones.push({ name: names[index], parent: index ? names[index - 1] : 'root', position: index ? tuple(v(point).sub(v(points[index - 1]))) : point, rotation: [...identity], pose: [...identity] });
       const width = index === 0 ? (horse ? 0.25 : 0.19) : index === 1 ? (horse ? 0.16 : 0.11) : (horse ? 0.09 : 0.078);
-      const color = horse ? (index < 2 ? '#aa7149' : '#463c40') : (index === 0 ? '#c86432' : '#352c30');
+      const color = horse ? (index < 2 ? '#a56743' : '#33282a') : (index === 0 ? '#c86432' : '#352c30');
       if (index < points.length - 1) {
         const end = points[index + 1], direction = v(end).sub(v(point)), length = direction.length();
         project.parts.push({ name: `${prefix}_${['upper', 'shin', 'cannon', 'pastern'][index]}`, geometry: { type: 'capsule', size: [width, length, width], segments: 10 }, position: tuple(v(point).add(v(end)).multiplyScalar(0.5)), rotation: new Quaternion().setFromUnitVectors(new Vector3(0, 1, 0), direction.normalize()).toArray() as Quat, scale: [1, 1, 1], color, parent: null, binding: index === 0 && !useShell ? { type: 'linear', bones: [names[0], names[1]], axis: 'y', range: [length * 0.1, length * 0.48] } : { type: 'rigid', bone: names[index] } });
@@ -204,11 +204,13 @@ export function createQuadruped(species: Species, name: string, gaits?: readonly
     project.parts = project.parts.filter(part => part.name !== 'back_highlight');
     if (horse) refineEquineSkin(project);
     // Small details, silhouette fur locks, and hard material boundaries must not dissolve into the flesh field.
-    const separate = horse ? /eye|glint|nostril|^mane$|^blaze$|^ear_|^tail_hair$|_foot$/ : /eye|glint|^nose$|^ear_|_tuft|_ruff$|_(ankle_fur|foot|toe_\d|claw_\d)$/;
+    const separate = horse ? /eye|glint|nostril|^mane$|^forelock$|^blaze$|^ear_|^tail_hair$|_foot$/ : /eye|glint|^nose$|^ear_|_tuft|_ruff$|_(ankle_fur|foot|toe_\d|claw_\d)$/;
     const skin = project.parts.filter(part => !separate.test(part.name)).map(part => part.name);
     project.shells = [{
       name: 'skin', parts: skin, blend: horse ? 0.04 : 0.038,
-      ...(horse ? {} : { colorBlend: 0.022, material: { metalness: 0, roughness: 0.88 }, pattern: { type: 'fur', color: '#f2b078', size: 0.05, axis: 'z' } }),
+      ...(horse
+        ? { colorBlend: 0.025, material: { metalness: 0, roughness: 0.74 }, pattern: { type: 'fur', color: '#cc8d5c', size: 0.035, axis: 'z' } }
+        : { colorBlend: 0.022, material: { metalness: 0, roughness: 0.88 }, pattern: { type: 'fur', color: '#f2b078', size: 0.05, axis: 'z' } }),
       resolution: horse ? 96 : 84,
     }];
   }

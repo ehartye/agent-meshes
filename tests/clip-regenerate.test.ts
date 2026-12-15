@@ -77,8 +77,8 @@ it('refuses with RECIPE_STALE and changes nothing when the skeleton or a recipe 
   const moved = stale({ op: 'unbind', name: 'leg_L_front_foot' }, { op: 'bone.update', name: 'leg_L_front_hoof', changes: { position: [0, -0.1, 0.07] } });
   expect(moved.code).toBe('RECIPE_STALE'); expect(moved.message).toContain('leg_L_front_hoof');
   expect(stale({ op: 'remove', name: 'mane' }).message).toContain('part mane is missing');
-  const renamed = stale({ op: 'remove', name: 'neck_crest' }, { op: 'add', part: { name: 'neck_crest_2', geometry: { type: 'box', size: [0.1, 0.1, 0.1] } } });
-  expect(renamed.message).toContain('neck_crest');
+  const renamed = stale({ op: 'remove', name: 'blaze' }, { op: 'add', part: { name: 'blaze_2', geometry: { type: 'box', size: [0.1, 0.1, 0.1] } } });
+  expect(renamed.message).toContain('blaze');
   // The dry run and the build path report the same code.
   const missing = apply(equine, { op: 'remove', name: 'mane' });
   const batch = [{ op: 'add', part: { name: 'saddle', geometry: { type: 'box', size: [0.4, 0.1, 0.4] } } }, regenerate('walk')];
