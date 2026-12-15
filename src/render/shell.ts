@@ -1,5 +1,6 @@
 import { Box3, BufferAttribute, BufferGeometry, Color, Float32BufferAttribute, Matrix4, Quaternion, Uint16BufferAttribute, Vector3 } from 'three';
 import { bakePattern } from './pattern.ts';
+import { ensureFurTangents } from './fur-texture.ts';
 import type { Part, Project, Shell, Vec2, Vec3 } from '../core/types.ts';
 import { geometryFor } from '../geometry.ts';
 
@@ -167,6 +168,25 @@ export function buildShellGeometry(project: Project, shell: Shell, boneNames: st
   geometry.setAttribute('position', new Float32BufferAttribute(positions, 3));
   geometry.setIndex(indices);
   geometry.computeVertexNormals();
+
+  // When the shell wears a fur pattern, attach seam-free hair-flow UVs and orthonormalized unit
+  // tangents so two-scale procedural fur maps shade smoothly with zero bark lumps.
+  if (shell.pattern?.type === 'fur') {
+    const axis = shell.pattern.axis === 'x' ? 0 : shell.pattern.axis === 'z' ? 2 : 1;
+    const [a, b] = [0, 1, 2].filter(k => k !== axis);
+    const centerA = (box.min.getComponent(a) + box.max.getComponent(a)) * 0.5;
+    const centerB = (box.min.getComponent(b) + box.max.getComponent(b)) * 0.5;
+    const s = shell.pattern.size;
+    const uvs = new Float32Array((positions.length / 3) * 2);
+    for (let i = 0; i < positions.length / 3; i++) {
+      const p: Vec3 = [positions[i * 3], positions[i * 3 + 1], positions[i * 3 + 2]];
+      const theta = Math.atan2(Math.abs(p[a] - centerA), p[b] - centerB);
+      uvs[i * 2] = (theta * 0.45 + p[b] * 0.55) / (s * 2.2);
+      uvs[i * 2 + 1] = (p[axis] - p[b] * 0.22) / (s * 4.2);
+    }
+    geometry.setAttribute('uv', new Float32BufferAttribute(uvs, 2));
+    ensureFurTangents(geometry);
+  }
 
   // Ownership: how much each member claims a vertex. Colors blend across colorBlend (default half the
   // join; 0 is hard patches); skin weights use a tighter band so a moving limb does not drag the body

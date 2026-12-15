@@ -50,11 +50,13 @@ export const quadrupedGaits: Record<Species, Record<string, GaitSettings>> = {
   },
   vulpine: {
     walk: { duration: 1.2, stride: 0.30, lift: 0.08, stance: 0.72, bob: 0.005, bobs: 2, bobShift: 0, footfall: walkOrder },
-    trot: { duration: 0.8, stride: 0.42, lift: 0.12, stance: 0.56, bob: 0.009, bobs: 2, bobShift: 0, footfall: trotOrder },
+    trot: { duration: 0.8, stride: 0.42, lift: 0.19, stance: 0.56, bob: 0.022, bobs: 2, bobShift: 0, fold: [0.95, -0.45], footfall: trotOrder },
     gallop: { duration: 0.55, stride: 0.44, lift: 0.32, stance: 0.30, bob: 0.03, bobs: 1, bobShift: 0.35, gather: 0.25, tuck: [0.18, 0.14], fold: [1.5, -0.7], pitch: 0.105, footfall: gallopOrder },
   },
 };
 export const defaultQuadrupedGaits = ['walk', 'trot'] as const;
+export const defaultVulpineClips = ['walk', 'trot', 'gallop', 'idle', 'pounce'] as const;
+export const vulpineBehaviorClips = ['idle', 'pounce'] as const;
 
 /** The settings a recipe caller may replace per gait, in the units of the gait tables: stride, lift and bob in metres, stance as a fraction of the cycle, duration in seconds per cycle (not accepted for the biped, whose cycle time follows --speed). */
 export const gaitSettings = ['stride', 'lift', 'stance', 'bob', 'duration'] as const;
@@ -74,8 +76,10 @@ export interface QuadrupedOptions {
   /** Smooth body skin; equine hair, ears and hard hooves retain distinct geometry. */ shell?: boolean;
   /** Validated per-gait replacements of stride, lift, stance, bob and duration; settings not given keep the table value. */ gaitParams?: Record<string, GaitOverride>;
 }
-export function createQuadruped(species: Species, name: string, gaits: readonly string[] = defaultQuadrupedGaits, options: QuadrupedOptions = {}): Project {
-  for (const gait of gaits) if (!Object.hasOwn(quadrupedGaits[species], gait)) throw new Error(`Unknown ${species} gait: ${gait}`);
+export function createQuadruped(species: Species, name: string, gaits?: readonly string[], options: QuadrupedOptions = {}): Project {
+  const requestedClips = gaits ?? (species === 'vulpine' ? defaultVulpineClips : defaultQuadrupedGaits);
+  const isVulpineBehavior = (clip: string) => species === 'vulpine' && (vulpineBehaviorClips as readonly string[]).includes(clip);
+  for (const gait of requestedClips) if (!Object.hasOwn(quadrupedGaits[species], gait) && !isVulpineBehavior(gait)) throw new Error(`Unknown ${species} gait: ${gait}`);
   const horse = species === 'equine';
   const useShell = horse ? Boolean(options.shell) : (options.shell ?? true);
   const project: Project = { version: 1, name, parts: [], bones: [{ name: 'root', parent: null, position: [0, 0, 0], rotation: [...identity], pose: [...identity] }], clips: [] };
@@ -102,19 +106,95 @@ export function createQuadruped(species: Species, name: string, gaits: readonly 
         const end = points[index + 1], direction = v(end).sub(v(point)), length = direction.length();
         project.parts.push({ name: `${prefix}_${['upper', 'shin', 'cannon', 'pastern'][index]}`, geometry: { type: 'capsule', size: [width, length, width], segments: 10 }, position: tuple(v(point).add(v(end)).multiplyScalar(0.5)), rotation: new Quaternion().setFromUnitVectors(new Vector3(0, 1, 0), direction.normalize()).toArray() as Quat, scale: [1, 1, 1], color, parent: null, binding: index === 0 && !useShell ? { type: 'linear', bones: [names[0], names[1]], axis: 'y', range: [length * 0.1, length * 0.48] } : { type: 'rigid', bone: names[index] } });
         project.parts.push({ name: `${names[index]}_cover`, geometry: { type: 'sphere', size: [width, width, width], segments: 10 }, position: point, rotation: [...identity], scale: [1, 1, 1], color, parent: null, binding: { type: 'rigid', bone: names[index] } });
+        if (!horse && !front && index === 0) {
+          const s = side < 0 ? 'L' : 'R';
+          project.parts.push({
+            name: `breech_tuft_${s}`,
+            geometry: { type: 'lathe', size: [0.15, 0.28, 0.16], segments: 12, profile: [[0.01, -0.5], [0.48, -0.28], [0.46, -0.02], [0.28, 0.26], [0.06, 0.46], [0.01, 0.5]] },
+            position: [side * 0.285, 0.91, -0.56],
+            rotation: new Quaternion().setFromUnitVectors(new Vector3(0, 1, 0), new Vector3(side * 0.10, -0.82, -0.56).normalize()).toArray() as Quat,
+            scale: [1, 1, 1], color: '#ba5a2c',
+            material: { metalness: 0, roughness: 0.88 },
+            pattern: { type: 'fur', color: '#e6a06a', size: 0.05, axis: 'z' },
+            parent: null, binding: { type: 'rigid', bone: names[0] },
+          });
+        }
       } else {
         const hoof = horse && useShell;
-        const foxPaw = !horse && useShell;
-        project.parts.push({
-          name: `${prefix}_foot`,
-          geometry: hoof
-            ? { type: 'lathe', size: [0.19, 0.15, 0.21], segments: 16, profile: [[0.42, -0.5], [0.5, -0.1], [0.44, 0.3], [0.28, 0.5]] }
-            : foxPaw
-              ? { type: 'lathe', size: [0.115, 0.112, 0.165], segments: 16, profile: [[0, -0.5], [0.45, -0.5], [0.50, -0.22], [0.42, 0.14], [0.34, 0.5], [0, 0.5]] }
+        if (!horse && useShell) {
+          // Sloped dark-furred pastern inside the skin shell plus a crisp ankle bridge onto the paw.
+          const pasternFrom = new Vector3(point[0], 0.105, point[2] - 0.008);
+          const pasternTo = new Vector3(point[0], 0.032, point[2] + 0.026);
+          const pasternDir = pasternTo.clone().sub(pasternFrom);
+          project.parts.push({
+            name: `${prefix}_pastern`,
+            geometry: { type: 'capsule', size: [0.090, pasternDir.length(), 0.090], segments: 10 },
+            position: tuple(pasternFrom.clone().add(pasternTo).multiplyScalar(0.5)),
+            rotation: new Quaternion().setFromUnitVectors(new Vector3(0, 1, 0), pasternDir.normalize()).toArray() as Quat,
+            scale: [1, 1, 1], color: '#352c30', parent: null, binding: { type: 'rigid', bone: names[index] },
+          });
+          const ankleFrom = new Vector3(point[0], 0.110, point[2] - 0.006);
+          const ankleTo = new Vector3(point[0], 0.028, point[2] + 0.026);
+          const ankleDir = ankleTo.clone().sub(ankleFrom);
+          project.parts.push({
+            name: `${prefix}_ankle_fur`,
+            geometry: { type: 'capsule', size: [0.078, ankleDir.length(), 0.084], segments: 12 },
+            position: tuple(ankleFrom.clone().add(ankleTo).multiplyScalar(0.5)),
+            rotation: new Quaternion().setFromUnitVectors(new Vector3(0, 1, 0), ankleDir.normalize()).toArray() as Quat,
+            scale: [1, 1, 1], color: '#352c30',
+            material: { metalness: 0, roughness: 0.88 },
+            parent: null, binding: { type: 'rigid', bone: names[index] },
+          });
+          // Low-profile metacarpal/sole pad + four forward-arching oval fox toes with dark claws.
+          project.parts.push({
+            name: `${prefix}_foot`,
+            geometry: { type: 'lathe', size: [0.104, 0.048, 0.122], segments: 14, profile: [[0, -0.5], [0.46, -0.5], [0.50, -0.15], [0.44, 0.25], [0.24, 0.5], [0, 0.5]] },
+            position: [point[0], 0.025, point[2] + 0.022],
+            rotation: [...identity], scale: [1, 1, 1], color: '#2a2226',
+            material: { metalness: 0, roughness: 0.9 },
+            parent: null, binding: { type: 'rigid', bone: names[index] },
+          });
+          const toes: { dx: number; y: number; dz: number; size: Vec3; yaw: number; clawDz: number }[] = [
+            { dx: -0.042, y: 0.022, dz: 0.054, size: [0.033, 0.040, 0.066], yaw: -0.16, clawDz: 0.036 },
+            { dx: -0.015, y: 0.024, dz: 0.074, size: [0.035, 0.043, 0.074], yaw: -0.04, clawDz: 0.040 },
+            { dx: 0.015, y: 0.024, dz: 0.074, size: [0.035, 0.043, 0.074], yaw: 0.04, clawDz: 0.040 },
+            { dx: 0.042, y: 0.022, dz: 0.054, size: [0.033, 0.040, 0.066], yaw: 0.16, clawDz: 0.036 },
+          ];
+          toes.forEach((toe, d) => {
+            const dx = side * toe.dx, yaw = side * toe.yaw;
+            const toeRot = new Quaternion()
+              .setFromAxisAngle(new Vector3(0, 1, 0), yaw)
+              .multiply(new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), 0.14))
+              .toArray() as Quat;
+            project.parts.push({
+              name: `${prefix}_toe_${d}`,
+              geometry: { type: 'sphere', size: toe.size, segments: 12 },
+              position: [point[0] + dx, toe.y, point[2] + toe.dz],
+              rotation: toeRot, scale: [1, 1, 1], color: '#352c30',
+              material: { metalness: 0, roughness: 0.88 },
+              parent: null, binding: { type: 'rigid', bone: names[index] },
+            });
+            const clawDir = new Vector3(Math.sin(yaw), -0.25, Math.cos(yaw)).normalize();
+            project.parts.push({
+              name: `${prefix}_claw_${d}`,
+              geometry: { type: 'cone', size: [0.011, 0.026, 0.012], segments: 8 },
+              position: [point[0] + dx + Math.sin(yaw) * 0.008, 0.014, point[2] + toe.dz + toe.clawDz],
+              rotation: new Quaternion().setFromUnitVectors(new Vector3(0, 1, 0), clawDir).toArray() as Quat,
+              scale: [1, 1, 1], color: '#1a1518',
+              material: { metalness: 0.05, roughness: 0.4 },
+              parent: null, binding: { type: 'rigid', bone: names[index] },
+            });
+          });
+        } else {
+          project.parts.push({
+            name: `${prefix}_foot`,
+            geometry: hoof
+              ? { type: 'lathe', size: [0.19, 0.15, 0.21], segments: 16, profile: [[0.42, -0.5], [0.5, -0.1], [0.44, 0.3], [0.28, 0.5]] }
               : { type: horse ? 'box' : 'sphere', size: horse ? [0.17, 0.17, 0.23] : [0.13, 0.11, 0.18], segments: 10 },
-          position: [point[0], hoof ? 0.075 : foxPaw ? 0.057 : (horse ? point[1] : 0.056), point[2] + (horse ? 0.025 : 0.022)],
-          rotation: [...identity], scale: [1, 1, 1], color: horse ? '#463c40' : '#352c30', parent: null, binding: { type: 'rigid', bone: names[index] },
-        });
+            position: [point[0], hoof ? 0.075 : (horse ? point[1] : 0.056), point[2] + (horse ? 0.025 : 0.022)],
+            rotation: [...identity], scale: [1, 1, 1], color: horse ? '#463c40' : '#352c30', parent: null, binding: { type: 'rigid', bone: names[index] },
+          });
+        }
       }
     });
   }
@@ -123,14 +203,134 @@ export function createQuadruped(species: Species, name: string, gaits: readonly 
     // The flat highlight stripe would ride on the barrel as a lighter patch with an occlusion rim; the skin is one colour there.
     project.parts = project.parts.filter(part => part.name !== 'back_highlight');
     if (horse) refineEquineSkin(project);
-    // Small details and hard material boundaries must not dissolve into the flesh field.
-    const separate = horse ? /eye|glint|nostril|^mane$|^blaze$|^ear_|^tail_hair$|_foot$/ : /eye|glint|^nose$|^ear_|_foot$/;
+    // Small details, silhouette fur locks, and hard material boundaries must not dissolve into the flesh field.
+    const separate = horse ? /eye|glint|nostril|^mane$|^blaze$|^ear_|^tail_hair$|_foot$/ : /eye|glint|^nose$|^ear_|_tuft|_ruff$|_(ankle_fur|foot|toe_\d|claw_\d)$/;
     const skin = project.parts.filter(part => !separate.test(part.name)).map(part => part.name);
-    project.shells = [{ name: 'skin', parts: skin, blend: horse ? 0.04 : 0.038, ...(horse ? {} : { colorBlend: 0.022 }), resolution: horse ? 96 : 84 }];
+    project.shells = [{
+      name: 'skin', parts: skin, blend: horse ? 0.04 : 0.038,
+      ...(horse ? {} : { colorBlend: 0.022, material: { metalness: 0, roughness: 0.88 }, pattern: { type: 'fur', color: '#f2b078', size: 0.05, axis: 'z' } }),
+      resolution: horse ? 96 : 84,
+    }];
   }
   // The trunk pitches about the midpoint of shoulders and hips, not the ground origin, so the body does not lurch.
   const pivot = v(legs[0].points[0]).add(v(legs[1].points[0])).multiplyScalar(0.5).setX(0);
-  for (const gait of gaits) {
+  const ensureQuatContinuity = (tracks: Track[]) => {
+    for (const track of tracks) if (track.property === 'rotation') {
+      for (let i = 1; i < track.keys.length; i++) {
+        const prev = track.keys[i - 1].value, curr = track.keys[i].value;
+        if (curr.reduce((sum, n, j) => sum + n * prev[j], 0) < 0) track.keys[i].value = curr.map(n => -n) as Quat;
+      }
+      track.keys.at(-1)!.value = [...track.keys[0].value];
+    }
+  };
+  const solveVulpineBehaviorLeg = (
+    points: Vec3[], front: boolean, rootPos: Vector3, rootQuat: Quaternion,
+    worldTarget: Vector3, foldAngle: number, footRollAngle: number,
+  ): Quat[] => {
+    const invRoot = rootQuat.clone().invert();
+    const localTarget = worldTarget.clone().sub(rootPos).applyQuaternion(invRoot);
+    const localDistal = invRoot.clone().multiply(hinge(foldAngle));
+    const lowerOffset = v(points[3]).sub(v(points[2])).applyQuaternion(localDistal);
+    const middleTarget = localTarget.clone().sub(lowerOffset);
+    const solved = solveLeg(points[0], points[1], points[2], tuple(middleTarget), [0, 0, front ? -1 : 1]);
+    const parent = new Quaternion().fromArray(solved.upper).multiply(new Quaternion().fromArray(solved.lower));
+    const wristRot = parent.invert().multiply(localDistal).toArray() as Quat;
+    const pawRot = localDistal.clone().invert().multiply(invRoot).multiply(hinge(footRollAngle)).toArray() as Quat;
+    return [solved.upper, solved.lower, wristRot, pawRot];
+  };
+  const addVulpineIdle = () => {
+    const duration = 2.4, frames = Math.ceil(duration * 120);
+    const tracks: Track[] = [
+      { bone: 'root', property: 'position', keys: [] },
+      { bone: 'root', property: 'rotation', keys: [] },
+      ...legs.flatMap(leg => leg.names.map(bone => ({ bone, property: 'rotation' as const, keys: [] }))),
+      { bone: 'head', property: 'rotation', keys: [] },
+      { bone: 'tail', property: 'rotation', keys: [] },
+    ];
+    for (let frame = 0; frame <= frames; frame++) {
+      const phase = frame === frames ? 0 : frame / frames, time = (frame / frames) * duration;
+      const breathY = 0.014 * (1 - Math.cos(2 * Math.PI * 2 * phase));
+      const trunkZ = 0.010 * Math.sin(2 * Math.PI * phase);
+      const trunkPitch = hinge(-0.016 * Math.sin(2 * Math.PI * phase));
+      const rootPos = pivot.clone().sub(pivot.clone().applyQuaternion(trunkPitch)).add(new Vector3(0, breathY, trunkZ));
+      let track = 0;
+      tracks[track++].keys.push({ time, value: tuple(rootPos) });
+      tracks[track++].keys.push({ time, value: trunkPitch.toArray() as Quat });
+      for (const leg of legs) {
+        const vals = solveVulpineBehaviorLeg(leg.points, leg.front, rootPos, trunkPitch, v(leg.points.at(-1)!), 0, 0);
+        for (const value of vals) tracks[track++].keys.push({ time, value });
+      }
+      const env = 0.5 * (1 - Math.cos(2 * Math.PI * phase));
+      const look = Math.sin(2 * Math.PI * phase);
+      const headYaw = 0.30 * look * (0.4 + 0.6 * env);
+      const headRoll = 0.13 * look * env;
+      const headPitch = -0.07 * Math.sin(2 * Math.PI * 2 * phase) * env;
+      const headQuat = new Quaternion()
+        .setFromAxisAngle(new Vector3(0, 1, 0), headYaw)
+        .multiply(new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), headPitch))
+        .multiply(new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), headRoll));
+      tracks[track++].keys.push({ time, value: headQuat.toArray() as Quat });
+      const tailQuat = new Quaternion()
+        .setFromAxisAngle(new Vector3(0, 1, 0), 0.16 * Math.sin(2 * Math.PI * phase))
+        .multiply(new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), 0.05 * (1 - Math.cos(2 * Math.PI * phase))));
+      tracks[track].keys.push({ time, value: tailQuat.toArray() as Quat });
+    }
+    ensureQuatContinuity(tracks);
+    project.clips.push({ name: 'idle', duration, tracks });
+  };
+  const addVulpinePounce = () => {
+    const duration = 1.2, frames = Math.ceil(duration * 120);
+    const tracks: Track[] = [
+      { bone: 'root', property: 'position', keys: [] },
+      { bone: 'root', property: 'rotation', keys: [] },
+      ...legs.flatMap(leg => leg.names.map(bone => ({ bone, property: 'rotation' as const, keys: [] }))),
+      { bone: 'head', property: 'rotation', keys: [] },
+      { bone: 'tail', property: 'rotation', keys: [] },
+    ];
+    const windowBell = (t: number, a: number, peak: number, b: number) => {
+      if (t <= a || t >= b) return 0;
+      return t < peak ? smoothstep((t - a) / (peak - a)) : smoothstep((b - t) / (b - peak));
+    };
+    for (let frame = 0; frame <= frames; frame++) {
+      const phase = frame === frames ? 0 : frame / frames, time = (frame / frames) * duration;
+      const crouch = windowBell(phase, 0.0, 0.22, 0.34);
+      const leap = windowBell(phase, 0.30, 0.53, 0.77);
+      const absorb = windowBell(phase, 0.74, 0.85, 1.0);
+      const trunkY = -0.105 * crouch + 0.31 * leap - 0.055 * absorb;
+      const trunkZ = -0.065 * crouch + 0.055 * leap - 0.02 * absorb;
+      const launchPitch = windowBell(phase, 0.28, 0.40, 0.53);
+      const divePitch = windowBell(phase, 0.51, 0.65, 0.76);
+      const pitchAngle = -0.06 * crouch - 0.24 * launchPitch + 0.25 * divePitch;
+      const trunkPitch = hinge(pitchAngle);
+      const rootPos = pivot.clone().sub(pivot.clone().applyQuaternion(trunkPitch)).add(new Vector3(0, trunkY, trunkZ));
+      let track = 0;
+      tracks[track++].keys.push({ time, value: tuple(rootPos) });
+      tracks[track++].keys.push({ time, value: trunkPitch.toArray() as Quat });
+      for (const leg of legs) {
+        const restFoot = v(leg.points.at(-1)!);
+        const air = leg.front ? windowBell(phase, 0.27, 0.50, 0.74) : windowBell(phase, 0.30, 0.54, 0.80);
+        const rise = (leg.front ? 0.38 : 0.36) * air;
+        const reachZ = leg.front
+          ? (-0.10 * windowBell(phase, 0.27, 0.44, 0.58) + 0.08 * windowBell(phase, 0.52, 0.64, 0.74))
+          : (-0.06 * windowBell(phase, 0.30, 0.44, 0.58) + 0.09 * windowBell(phase, 0.54, 0.67, 0.80));
+        const worldTarget = new Vector3(restFoot.x, restFoot.y + rise, restFoot.z + reachZ);
+        const foldAngle = leg.front ? 1.10 * air : -0.60 * air;
+        // Keep paw level near floor contact so low-profile toes/claws never dip below y=0.
+        const footRollAngle = (leg.front ? 0.22 : -0.18) * air * air;
+        const vals = solveVulpineBehaviorLeg(leg.points, leg.front, rootPos, trunkPitch, worldTarget, foldAngle, footRollAngle);
+        for (const value of vals) tracks[track++].keys.push({ time, value });
+      }
+      const headPitch = 0.20 * crouch + 0.14 * launchPitch - 0.12 * divePitch + 0.08 * absorb;
+      tracks[track++].keys.push({ time, value: hinge(headPitch).toArray() as Quat });
+      const tailPitch = -0.18 * crouch - 0.38 * leap - 0.10 * absorb;
+      tracks[track].keys.push({ time, value: hinge(tailPitch).toArray() as Quat });
+    }
+    ensureQuatContinuity(tracks);
+    project.clips.push({ name: 'pounce', duration, tracks });
+  };
+  for (const gait of requestedClips) {
+    if (gait === 'idle') { addVulpineIdle(); continue; }
+    if (gait === 'pounce') { addVulpinePounce(); continue; }
     const given = options.gaitParams?.[gait];
     const settings = { ...quadrupedGaits[species][gait], ...given };
     const tracks: Track[] = [{ bone: 'root', property: 'position', keys: [] }, ...(settings.pitch ? [{ bone: 'root', property: 'rotation' as const, keys: [] }] : []), ...legs.flatMap(leg => leg.names.map(bone => ({ bone, property: 'rotation' as const, keys: [] }))), { bone: 'head', property: 'rotation', keys: [] }, { bone: 'tail', property: 'rotation', keys: [] }];
@@ -181,8 +381,8 @@ export function createQuadruped(species: Species, name: string, gaits: readonly 
         values.push((horse ? pastern : distal).clone().invert().multiply(hinge(swing * (settings.footRoll?.[front ? 0 : 1] ?? 0))).toArray() as Quat);
         for (const value of values) tracks[track++].keys.push({ time, value });
       }
-      tracks[track++].keys.push({ time, value: hinge((gait === 'walk' ? 0.022 : gait === 'gallop' ? 0.05 : 0.007) * Math.sin(2 * Math.PI * (settings.bobs * phase - settings.bobShift))).toArray() as Quat });
-      tracks[track].keys.push({ time, value: new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), (horse ? 0.035 : 0.07) * Math.sin(2 * Math.PI * phase)).toArray() as Quat });
+      tracks[track++].keys.push({ time, value: hinge((gait === 'walk' ? 0.022 : gait === 'gallop' ? 0.05 : horse ? 0.007 : 0.038) * Math.sin(2 * Math.PI * (settings.bobs * phase - settings.bobShift))).toArray() as Quat });
+      tracks[track].keys.push({ time, value: new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), (!horse && gait === 'trot' ? 0.13 : horse ? 0.035 : 0.07) * Math.sin(2 * Math.PI * (!horse && gait === 'trot' ? 2 : 1) * phase)).toArray() as Quat });
     }
     project.clips.push({ name: gait, duration: settings.duration, tracks });
   }

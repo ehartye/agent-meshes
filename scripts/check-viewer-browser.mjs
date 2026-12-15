@@ -34,7 +34,7 @@ try {
     assert.equal(state.environment, true, `${label}: the scene has environment lighting`);
     assert.equal(state.outlines, 0, `${label}: no outline meshes unless asked`);
     assert.equal(state.playing, reducedMotion === 'no-preference', `${label}: autoplay should follow reduced-motion preference`);
-    assert.deepEqual(state.clips, ['walk', 'trot']);
+    assert.deepEqual(state.clips, ['walk', 'trot', 'gallop', 'idle', 'pounce']);
     assert.ok(state.bones > 10 && state.parts > 5, `${label}: puppet lists bones and parts`);
     if (label === 'default') {
       const result = await page.evaluate(async () => {
@@ -43,7 +43,7 @@ try {
         const head = viewer.bones.find(name => /head/.test(name)) ?? viewer.bones[0];
         viewer.setPose(head, { rotation: [0, 60, 0] });
         const posed = viewer.screenshot();
-        const part = viewer.parts[0]; viewer.setColor(part, '#ff0066');
+        const part = viewer.parts.find(name => !viewer.getPattern(name)) ?? viewer.parts[0]; viewer.setColor(part, '#ff0066');
         const recolored = viewer.screenshot();
         const matte = viewer.getMaterial(part); viewer.setMaterial(part, { metalness: 1, roughness: 0.1 });
         const chromed = viewer.screenshot();
@@ -71,7 +71,7 @@ try {
       assert.deepEqual(result.pattern, { type: 'dots', color: '#ffffff', size: 0.05 });
       assert.equal(result.cleared, null);
       assert.equal(result.color, '#ff0066');
-      assert.deepEqual(result.matte, { metalness: 0.08, roughness: 0.65 });
+      assert.deepEqual(result.matte, { metalness: 0, roughness: 0.28 });
       assert.deepEqual(result.material, { metalness: 1, roughness: 0.1 });
       assert.deepEqual(result.pose, { rotation: [0, 0, 0], position: [0, 0, 0], scale: [1, 1, 1] });
       assert.equal(result.clip, 'trot');
@@ -135,9 +135,10 @@ try {
         const explicit = await MeshViewer.mount(make(), { ...base, view: 'front', projection: 'perspective' });
         const Perspective = omitted.camera.constructor;
         const legacy = new Perspective(38, 400 / 300, 0.01, omitted.camera.far);
-        out.omitted = { type: omitted.camera.type, fov: omitted.camera.fov, near: omitted.camera.near, far: omitted.camera.far, aspect: omitted.camera.aspect, position: omitted.camera.position.toArray(), matrix: matrix(omitted.camera) };
+        const pos6 = camera => camera.position.toArray().map(v => Math.round(v * 1e6) / 1e6);
+        out.omitted = { type: omitted.camera.type, fov: omitted.camera.fov, near: omitted.camera.near, far: omitted.camera.far, aspect: omitted.camera.aspect, position: pos6(omitted.camera), matrix: matrix(omitted.camera) };
         out.legacyMatrix = matrix(legacy);
-        out.explicit = { type: explicit.camera.type, far: explicit.camera.far, position: explicit.camera.position.toArray(), matrix: matrix(explicit.camera) };
+        out.explicit = { type: explicit.camera.type, far: explicit.camera.far, position: pos6(explicit.camera), matrix: matrix(explicit.camera) };
         out.samePixels = omitted.screenshot() === explicit.screenshot();
         out.sameIdPixels = omitted.idRender(ink).data.join() === explicit.idRender(ink).data.join();
         const perspectiveWidths = [];

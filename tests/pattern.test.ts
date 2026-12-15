@@ -41,4 +41,24 @@ describe('patternColor', () => {
     expect(patternColor(dots, base, [0.41, 0.2, 0.19]).equals(a)).toBe(true);
     expect(hex(base)).toBe('#ff0000');
   });
+
+  it('paints anisotropic deterministic fur pelage along the grain axis without mutating base', () => {
+    const fur: Pattern = { type: 'fur', color: '#0000ff', size: 0.1, axis: 'z' };
+    const sample = (p: [number, number, number]) => patternColor(fur, base, p).clone();
+    const a = sample([0.13, 0.27, 0.41]);
+    expect(sample([0.13, 0.27, 0.41]).equals(a)).toBe(true);
+    expect(hex(base)).toBe('#ff0000');
+    // Offset shifts the pattern identically.
+    const shifted = patternColor({ ...fur, offset: [0.5, -0.2, 0.3] }, base, [0.63, 0.07, 0.71]).clone();
+    expect(shifted.equals(a)).toBe(true);
+    // Anisotropy: color varies more across the grain (x) than along the grain (z) over the same step.
+    let alongDiff = 0, acrossDiff = 0;
+    for (let i = 0; i < 40; i++) {
+      const p: [number, number, number] = [i * 0.037, (i % 7) * 0.051, (i % 5) * 0.043];
+      const c0 = sample(p), cz = sample([p[0], p[1], p[2] + 0.05]), cx = sample([p[0] + 0.05, p[1], p[2]]);
+      alongDiff += Math.abs(c0.r - cz.r) + Math.abs(c0.g - cz.g) + Math.abs(c0.b - cz.b);
+      acrossDiff += Math.abs(c0.r - cx.r) + Math.abs(c0.g - cx.g) + Math.abs(c0.b - cx.b);
+    }
+    expect(acrossDiff).toBeGreaterThan(alongDiff * 1.4);
+  });
 });

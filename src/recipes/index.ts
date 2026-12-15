@@ -4,7 +4,7 @@ import type { Project, Vec3, Quat, GeometryKind, Track } from '../core/types.ts'
 import { footPath, solveLeg } from './gait.ts';
 import { createSpiderLeg } from './spider-leg.ts';
 import { spiderGait } from './spider-motion.ts';
-import { createQuadruped, defaultQuadrupedGaits, gaitSettings, withGaitContext, type GaitOverride } from './quadruped.ts';
+import { createQuadruped, defaultQuadrupedGaits, defaultVulpineClips, gaitSettings, quadrupedGaits, withGaitContext, type GaitOverride } from './quadruped.ts';
 import { createStrandbeest } from './strandbeest.ts';
 
 export const creatureKinds = ['biped', 'equine', 'vulpine', 'insectoid', 'arachnid'] as const;
@@ -12,7 +12,7 @@ export type CreatureKind = typeof creatureKinds[number];
 export const creatureInfo = {
   biped: { name: 'Copper courier', label: 'Biped', legs: 2, gait: 'walk', description: 'A small explorer with a big stride.', color: '#c88b3f' },
   equine: { name: 'Amber horse', label: 'Equine', legs: 4, gait: 'walk', description: 'A measured walk and a balanced diagonal trot.', color: '#aa7149' },
-  vulpine: { name: 'Ember fox', label: 'Vulpine', legs: 4, gait: 'walk', description: 'A light walk and quick trot on articulated paws.', color: '#c16440' },
+  vulpine: { name: 'Ember fox', label: 'Vulpine', legs: 4, gait: 'walk', description: 'Sleek furred fox with walk, trot, gallop, alert idle and mouse pounce.', color: '#c16440' },
   insectoid: { name: 'Jade scarab', label: 'Insectoid', legs: 6, gait: 'tripod', description: 'Six legs move in two supporting tripods.', color: '#328f7d' },
   arachnid: { name: 'Indigo weaver', label: 'Arachnid', legs: 8, gait: 'scuttle', description: 'Eight legs, seven articulated segments each.', color: '#686391' },
 } as const;
@@ -101,7 +101,11 @@ export function createCreature(kind: CreatureKind | 'quadruped' | 'strandbeest',
   if (kind === 'quadruped') kind = 'vulpine';
   if (!creatureKinds.includes(kind)) throw new Error(`Unknown creature recipe: ${kind}`);
   const info = creatureInfo[kind];
-  if (kind === 'equine' || kind === 'vulpine') return createQuadruped(kind, info.name, options.gaits, { shell: options.shell, ...(options.gaitParams === undefined ? {} : { gaitParams: validateGaitParams(options.gaitParams, options.gaits ?? defaultQuadrupedGaits, kind) }) });
+  if (kind === 'equine' || kind === 'vulpine') {
+    const selected = options.gaits ?? (kind === 'vulpine' ? defaultVulpineClips : defaultQuadrupedGaits);
+    const tunable = selected.filter(clip => Object.hasOwn(quadrupedGaits[kind], clip));
+    return createQuadruped(kind, info.name, options.gaits, { shell: options.shell, ...(options.gaitParams === undefined ? {} : { gaitParams: validateGaitParams(options.gaitParams, tunable, kind) }) });
+  }
   if (options.shell) throw new Error(`Shells are only configurable for equine and vulpine, not ${kind}`);
   if (options.gaits && kind !== 'biped') throw new Error(`Gaits are only configurable for equine, vulpine or biped, not ${kind}`);
   if (options.speed !== undefined && kind !== 'biped') throw new Error(`Speed is only configurable for biped, not ${kind}`);

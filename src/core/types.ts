@@ -7,8 +7,8 @@ export type Quat = [number, number, number, number];
 export type GeometryKind = 'box' | 'sphere' | 'cylinder' | 'cone' | 'capsule' | 'lathe' | 'prism' | 'group';
 /** [radius, height] points of a unit profile (radius 0..0.5, height -0.5..0.5) or [x, y] points of a unit outline (-0.5..0.5). */
 export type Vec2 = [number, number];
-/** A painted surface pattern baked into vertex colors in world space: dots on a lattice, stripes along an axis, or checks across the other two axes. `size` is meters. */
-export interface Pattern { type: 'dots' | 'stripes' | 'checks'; color: string; size: number; axis?: 'x' | 'y' | 'z'; offset?: Vec3 }
+/** A painted surface pattern baked into vertex colors in world space: dots on a lattice, stripes along an axis, checks across the other two axes, or brushed anisotropic fur pelage along an axis. `size` is meters. */
+export interface Pattern { type: 'dots' | 'stripes' | 'checks' | 'fur'; color: string; size: number; axis?: 'x' | 'y' | 'z'; offset?: Vec3 }
 export interface BoneDef {
   name: string;
   parent: string | null;
