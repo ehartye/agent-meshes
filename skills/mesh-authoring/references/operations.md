@@ -77,7 +77,7 @@ min 0, default half of `blend`) is the width of the band where neighbouring memb
 blocks of color; skin weights keep their own band either way. `cut` lists parts
 subtracted from the surface with the same blend (holes, hollows); a cutter is hidden like a
 member, adds no color or weight, cannot also be a member, and is carved where it sits at rest. An optional `pattern`
-(`dots`, `stripes` or `checks` of a `color`, `size` in meters, `axis` default `y`, optional `offset`) paints
+(`dots`, `stripes`, `checks` or `fur` of a `color`, `size` in meters, `axis` default `y`, optional `offset`) paints
 over the blended colors in world space; parts take the same `pattern` field, and `update` with
 `{"pattern":null}` removes it. The viewer can swap it later with `setPattern` without a remesh.
 

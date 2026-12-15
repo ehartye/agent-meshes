@@ -31,8 +31,10 @@ for (const kind of creatureKinds) it(`${kind} survives save/reopen and exports t
   try {
     expect(loaded.animations.map(clip => clip.name)).toEqual(source.clips.map(clip => clip.name));
     const quadruped = kind === 'equine' || kind === 'vulpine';
-    const names = source.parts.filter(part => part.binding && (kind === 'arachnid' ? /^leg_.*_shell$/.test(part.name) : quadruped ? part.name.startsWith('leg_') : /_upper$|_shin$|_foot$/.test(part.name) || part.binding.type === 'linear')).map(part => part.name);
-    const selected = [...new Set([source.parts[0].name, ...(kind === 'arachnid' || quadruped ? names : names.slice(0, 10))])];
+    const shelled = new Set((source.shells ?? []).flatMap(shell => [...shell.parts, ...(shell.cut ?? [])]));
+    const names = source.parts.filter(part => part.binding && !shelled.has(part.name) && (kind === 'arachnid' ? /^leg_.*_shell$/.test(part.name) : quadruped ? part.name.startsWith('leg_') : /_upper$|_shin$|_foot$/.test(part.name) || part.binding.type === 'linear')).map(part => part.name);
+    const first = source.shells?.length ? source.shells[0].name : source.parts[0].name;
+    const selected = [...new Set([first, ...(kind === 'arachnid' || quadruped ? names : names.slice(0, 10))])];
     const originalMixer = new AnimationMixer(built.root), exportedMixer = new AnimationMixer(loaded.scene);
     for (const [clipIndex, clip] of source.clips.entries()) {
       originalMixer.clipAction(built.clips[clipIndex]).play(); exportedMixer.clipAction(loaded.animations[clipIndex]).play();

@@ -8,6 +8,50 @@ import type { Pattern, Vec3 } from '../core/types.ts';
  */
 const AXES = { x: 0, y: 1, z: 2 } as const;
 const cache = new Map<string, Color>();
+const scratch = new Color();
+
+/** Deterministic integer-lattice hash in [-1, 1] for smooth procedural fur strands. */
+function latticeHash(ix: number, iy: number, iz: number): number {
+  let h = Math.imul(ix, 374761393) ^ Math.imul(iy, 668265263) ^ Math.imul(iz, 2147483647);
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  h ^= h >>> 16;
+  return (h >>> 0) / 2147483647.5 - 1;
+}
+
+/** Smooth 3D trilinear value noise in [-1, 1]. */
+function valueNoise3D(x: number, y: number, z: number): number {
+  const ix = Math.floor(x), iy = Math.floor(y), iz = Math.floor(z);
+  const fx = x - ix, fy = y - iy, fz = z - iz;
+  const ux = fx * fx * (3 - 2 * fx), uy = fy * fy * (3 - 2 * fy), uz = fz * fz * (3 - 2 * fz);
+  const c000 = latticeHash(ix, iy, iz), c100 = latticeHash(ix + 1, iy, iz);
+  const c010 = latticeHash(ix, iy + 1, iz), c110 = latticeHash(ix + 1, iy + 1, iz);
+  const c001 = latticeHash(ix, iy, iz + 1), c101 = latticeHash(ix + 1, iy, iz + 1);
+  const c011 = latticeHash(ix, iy + 1, iz + 1), c111 = latticeHash(ix + 1, iy + 1, iz + 1);
+  const x00 = c000 + (c100 - c000) * ux, x10 = c010 + (c110 - c010) * ux;
+  const x01 = c001 + (c101 - c001) * ux, x11 = c011 + (c111 - c011) * ux;
+  const y0 = x00 + (x10 - x00) * uy, y1 = x01 + (x11 - x01) * uy;
+  return y0 + (y1 - y0) * uz;
+}
+
+/**
+ * Deterministic 2-octave domain-warped anisotropic fur grain in [-1, 1], stretched along `axis`
+ * (default y) and spaced by `size` across the two perpendicular axes.
+ */
+export function furGrain(pattern: Pattern, point: Vec3): number {
+  const [ox, oy, oz] = pattern.offset ?? [0, 0, 0];
+  const p: Vec3 = [point[0] - ox, point[1] - oy, point[2] - oz];
+  const axis = AXES[pattern.axis ?? 'y'];
+  const [a, b] = [0, 1, 2].filter(i => i !== axis);
+  const s = pattern.size;
+  const along = p[axis] / (s * 4.5);
+  const ca = p[a] / s, cb = p[b] / s;
+  const warpA = 0.28 * valueNoise3D(along * 0.7 + 11.3, ca * 0.45, cb * 0.45);
+  const warpB = 0.28 * valueNoise3D(along * 0.7 - 7.1, ca * 0.45 + 3.7, cb * 0.45);
+  const broad = valueNoise3D(along, ca + warpA, cb + warpB);
+  const fine = valueNoise3D(along * 2.1 + 5.2, (ca + warpA) * 2.3, (cb + warpB) * 2.3);
+  const raw = Math.max(-1, Math.min(1, (broad * 0.65 + fine * 0.35) * 1.75));
+  return raw >= 0 ? raw ** 0.7 : -((-raw) ** 0.85);
+}
 
 /** True where the pattern's ink lands at a world point. */
 export function patternHit(pattern: Pattern, point: Vec3): boolean {
@@ -18,10 +62,24 @@ export function patternHit(pattern: Pattern, point: Vec3): boolean {
     case 'dots': return Math.hypot(...p.map(v => v - Math.round(v / s) * s)) <= s * 0.3;
     case 'stripes': return Math.floor(p[axis] / (s / 2)) % 2 === 0;
     case 'checks': { const [a, b] = [0, 1, 2].filter(i => i !== axis); return (Math.floor(p[a] / s) + Math.floor(p[b] / s)) % 2 === 0; }
+    case 'fur': return furGrain(pattern, point) > 0;
   }
 }
 /** The pattern's ink color where it lands, otherwise the base. The returned Color is shared; copy it before mutating. */
 export function patternColor(pattern: Pattern, base: Color, point: Vec3): Color {
+  if (pattern.type === 'fur') {
+    let ink = cache.get(pattern.color);
+    if (!ink) cache.set(pattern.color, ink = new Color(pattern.color));
+    const g = furGrain(pattern, point);
+    const lum = 0.299 * base.r + 0.587 * base.g + 0.114 * base.b;
+    const tint = Math.max(0, g) * 0.14 * Math.min(1, Math.max(0, (lum - 0.24) * 2.5));
+    const shade = 1 + g * 0.05;
+    scratch.copy(base).lerp(ink, tint).multiplyScalar(shade);
+    scratch.r = Math.max(0, Math.min(1, scratch.r));
+    scratch.g = Math.max(0, Math.min(1, scratch.g));
+    scratch.b = Math.max(0, Math.min(1, scratch.b));
+    return scratch;
+  }
   if (!patternHit(pattern, point)) return base;
   let ink = cache.get(pattern.color);
   if (!ink) cache.set(pattern.color, ink = new Color(pattern.color));

@@ -1,7 +1,7 @@
 import { setRecipeRegenerator, type GaitSettingsInput } from '../core/recipe-hook.ts';
 import type { Clip, Project, RecipeIntent, RecipeOptions } from '../core/types.ts';
 import { createCreature, creatureInfo, validateGaitParams, type CreatureKind, type CreatureOptions } from './index.ts';
-import { defaultQuadrupedGaits } from './quadruped.ts';
+import { defaultQuadrupedGaits, defaultVulpineClips, quadrupedGaits } from './quadruped.ts';
 
 type RecipeKindInput = CreatureKind | 'quadruped' | 'strandbeest';
 const filled = (value: object | undefined) => value !== undefined && Object.keys(value).length > 0;
@@ -12,6 +12,8 @@ function defaultGaits(kind: RecipeKindInput, options: CreatureOptions): readonly
     case 'insectoid': return options.legPhases ? Object.keys(options.legPhases) : [creatureInfo.insectoid.gait];
     case 'arachnid': return [creatureInfo.arachnid.gait];
     case 'strandbeest': return [];
+    case 'vulpine':
+    case 'quadruped': return defaultVulpineClips.filter(clip => Object.hasOwn(quadrupedGaits.vulpine, clip));
     default: return defaultQuadrupedGaits;
   }
 }
@@ -23,7 +25,9 @@ export function recipeIntent(kind: RecipeKindInput, options: CreatureOptions = {
   if (typeof options.speed === 'number' || filled(options.speed)) stored.speed = structuredClone(options.speed)!;
   if (options.shell) stored.shell = true;
   if (options.gaitParams !== undefined) {
-    const params = validateGaitParams(options.gaitParams, options.gaits ?? defaultGaits(kind, options), kind);
+    const requested = options.gaits ?? defaultGaits(kind, options);
+    const tunable = (kind === 'vulpine' || kind === 'quadruped') ? requested.filter(clip => Object.hasOwn(quadrupedGaits.vulpine, clip)) : requested;
+    const params = validateGaitParams(options.gaitParams, tunable, kind);
     if (filled(params)) stored.gaitParams = params;
   }
   if (filled(options.legPhases)) stored.legPhases = structuredClone(options.legPhases)!;

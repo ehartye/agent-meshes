@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { Box3, Color, Mesh, SkinnedMesh, Vector3 } from 'three';
+import { Box3, Color, Mesh, MeshStandardMaterial, SkinnedMesh, Vector3 } from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { applyOperation, createProject, validateProject } from '../src/core/model.ts';
 import { buildScene } from '../src/render/scene.ts';
@@ -213,5 +213,82 @@ describe('shell cut', () => {
     const gltf = await new GLTFLoader().parseAsync(bytes.slice().buffer, '');
     const names: string[] = []; gltf.scene.traverse(o => { if (o instanceof Mesh) names.push(o.name); });
     expect(names).toEqual(['body']);
+  });
+
+  it('applies fine hair-fiber textures, UVs and unit tangents without lumpy vertex displacement when pattern type is fur', async () => {
+    const plain = twoSpheres(false);
+    const furry = applyOperation(plain, {
+      op: 'shell.set',
+      shell: { ...plain.shells![0], pattern: { type: 'fur', color: '#eda872', size: 0.04, axis: 'z' } },
+    });
+    const bPlain = buildScene(plain), bFurry = buildScene(furry);
+    try {
+      const mPlain = bPlain.objects.get('body') as Mesh;
+      const mFurry = bFurry.objects.get('body') as Mesh;
+      const p0 = mPlain.geometry.getAttribute('position'), p1 = mFurry.geometry.getAttribute('position');
+      expect(p1.count).toBe(p0.count);
+      let maxDelta = 0;
+      for (let i = 0; i < p0.count; i++) {
+        maxDelta = Math.max(maxDelta, Math.hypot(p1.getX(i) - p0.getX(i), p1.getY(i) - p0.getY(i), p1.getZ(i) - p0.getZ(i)));
+      }
+      expect(maxDelta).toBe(0);
+      expect(mFurry.geometry.getAttribute('uv')).toBeTruthy();
+      const tan = mFurry.geometry.getAttribute('tangent');
+      expect(tan).toBeTruthy();
+      for (let i = 0; i < tan.count; i++) {
+        expect(Math.hypot(tan.getX(i), tan.getY(i), tan.getZ(i))).toBeCloseTo(1, 4);
+        expect(Math.abs(tan.getW(i))).toBe(1);
+      }
+      const mat = mFurry.material as MeshStandardMaterial;
+      expect(mat.map).toBeTruthy();
+      expect(mat.normalMap).toBeTruthy();
+    } finally { bPlain.dispose(); bFurry.dispose(); }
+    const bytes = await exportGLB(furry);
+    const json = JSON.parse(Buffer.from(bytes.subarray(20, 20 + Buffer.from(bytes).readUInt32LE(12))).toString('utf8'));
+    expect(json.images).toHaveLength(2);
+    const report = await verifyGLB(bytes);
+    expect(report.errors).toBe(0);
+    expect(report.warnings).toBe(0);
+  });
+
+  it('applies shared fur textures and unit tangents to standalone fur-patterned parts without duplicating GLB images', async () => {
+    const base = twoSpheres(false);
+    const withTuft = applyOperation(
+      applyOperation(base, {
+        op: 'shell.set',
+        shell: { ...base.shells![0], material: { metalness: 0, roughness: 0.88 }, pattern: { type: 'fur', color: '#eda872', size: 0.05, axis: 'z' } },
+      }),
+      {
+        op: 'add',
+        part: {
+          name: 'ruff_tuft',
+          geometry: { type: 'lathe', size: [0.2, 0.3, 0.2], segments: 12, profile: [[0.02, -0.5], [0.45, -0.1], [0.2, 0.3], [0.02, 0.5]] },
+          position: [0, 0.6, 0.5], color: '#f3dfc1',
+          material: { metalness: 0, roughness: 0.88 },
+          pattern: { type: 'fur', color: '#fff3e0', size: 0.05, axis: 'z' },
+        },
+      },
+    );
+    const built = buildScene(withTuft);
+    try {
+      const tuft = built.objects.get('ruff_tuft') as Mesh;
+      const mat = tuft.material as MeshStandardMaterial;
+      expect(mat.map).toBeTruthy();
+      expect(mat.normalMap).toBeTruthy();
+      expect(mat.normalScale.x).toBeGreaterThanOrEqual(0.4);
+      const tan = tuft.geometry.getAttribute('tangent');
+      expect(tan).toBeTruthy();
+      for (let i = 0; i < tan.count; i++) {
+        expect(Math.hypot(tan.getX(i), tan.getY(i), tan.getZ(i))).toBeCloseTo(1, 4);
+        expect(Math.abs(tan.getW(i))).toBe(1);
+      }
+    } finally { built.dispose(); }
+    const bytes = await exportGLB(withTuft);
+    const json = JSON.parse(Buffer.from(bytes.subarray(20, 20 + Buffer.from(bytes).readUInt32LE(12))).toString('utf8'));
+    expect(json.images).toHaveLength(2);
+    expect(json.materials).toHaveLength(1);
+    const report = await verifyGLB(bytes);
+    expect(report.errors).toBe(0);
+    expect(report.warnings).toBe(0);
   });
 });

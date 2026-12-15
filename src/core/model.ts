@@ -92,11 +92,11 @@ export const materialSchema = z.object({
   /** glTF material name, for example PieceWhite. Parts with the same name, colour and finish export one shared material. */
   name: z.string().trim().min(1).max(100).optional(),
 }).strict().refine(m => m.emissiveStrength === undefined || m.emissive !== undefined, { message: 'emissiveStrength needs an emissive colour', path: ['emissiveStrength'] });
-/** A painted pattern baked into vertex colors in world space. `size` is the dot spacing, stripe period or check size in meters. */
+/** A painted pattern baked into vertex colors in world space. `size` is the dot spacing, stripe period, check size, or fur lock width in meters. */
 export const patternSchema = z.object({
-  type: z.enum(['dots', 'stripes', 'checks']), color: colorSchema,
+  type: z.enum(['dots', 'stripes', 'checks', 'fur']), color: colorSchema,
   size: z.number().positive().max(100),
-  /** Stripes cross this axis; checks tile the two axes perpendicular to it. Default y. */
+  /** Stripes cross this axis; checks tile the two axes perpendicular to it; fur flows along it. Default y. */
   axis: z.enum(['x', 'y', 'z']).optional(),
   /** World-space shift of the pattern, in meters. */
   offset: vec3Schema.optional(),

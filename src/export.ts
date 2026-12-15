@@ -10,6 +10,8 @@ import { ensureFileReader } from './node-file-reader.ts';
 import { shareIdenticalMaterials } from './export-materials.ts';
 import { assertMergeable, mergeByMaterial, mergeModes, type MergeMode } from './export-merge.ts';
 
+ensureFileReader();
+
 /** The parts of three's GLTFWriter that its type declaration leaves out but plugins may reach. */
 interface GLTFWriterInternals {
   json: { nodes: { skin?: number }[] };

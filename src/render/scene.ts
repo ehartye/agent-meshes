@@ -7,6 +7,7 @@ import { createClips } from './animation.ts';
 import { buildShellGeometry } from './shell.ts';
 import { bakePattern, uniformBase } from './pattern.ts';
 import { finishMaterial, isGlassFinish } from './glass.ts';
+import { applyFurTextures, ensureFurTangents } from './fur-texture.ts';
 /** The finish every part and shell had before materials were authorable, so older models render unchanged. */
 const defaultFinish: Material = { metalness: 0.08, roughness: 0.65 };
 export function buildScene(project: Project) {
@@ -23,6 +24,10 @@ export function buildScene(project: Project) {
     if (geometry && part.pattern) geometry.setAttribute('color_1', uniformBase(geometry.getAttribute('position').count, new Color(part.color)));
     // Use the same geometry normals glTF exports, so curved surfaces preview faithfully.
     const material = geometry ? finishMaterial(part.pattern ? '#ffffff' : part.color, !!part.pattern, part.material ?? defaultFinish) : null;
+    if (geometry && material && part.pattern?.type === 'fur') {
+      ensureFurTangents(geometry);
+      applyFurTextures(material);
+    }
     const object = !geometry ? new Group() : part.binding ? new SkinnedMesh(geometry, material!) : new Mesh(geometry, material!);
     object.name = part.name;
     object.position.fromArray(part.position); object.quaternion.fromArray(part.rotation); object.scale.fromArray(part.scale);
@@ -40,6 +45,7 @@ export function buildScene(project: Project) {
     const plain = shell.vertexColors === false;
     if (plain) { built.geometry.deleteAttribute('color'); built.geometry.deleteAttribute('color_1'); }
     const material = finishMaterial(plain ? project.parts.find(p => p.name === shell.parts[0])!.color : '#ffffff', !plain, shell.material ?? defaultFinish);
+    if (shell.pattern?.type === 'fur') applyFurTextures(material);
     const object = built.geometry.getAttribute('skinIndex') ? new SkinnedMesh(built.geometry, material) : new Mesh(built.geometry, material);
     object.name = shell.name; object.castShadow = !isGlassFinish(shell.material); object.receiveShadow = true; object.userData.shell = shell.name;
     if (shell.pattern) object.userData.pattern = structuredClone(shell.pattern);

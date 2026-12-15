@@ -232,14 +232,46 @@ it('shelled equine back is one continuous surface: no differently coloured trunk
   expect(createCreature('equine').parts.map(p => p.name)).toContain('back_highlight');
 });
 
+it('vulpine defaults to one smooth fur-textured skin shell with crisp facial details and 4-toed digitigrade paws, while shell: false opts out', () => {
+  const project = createCreature('vulpine');
+  expect(project.shells).toHaveLength(1);
+  expect(project.shells![0].name).toBe('skin');
+  expect(project.shells![0].pattern?.type).toBe('fur');
+  expect(project.shells![0].material?.roughness).toBeGreaterThanOrEqual(0.85);
+  expect(project.parts.filter(p => ['chest', 'loin', 'haunches', 'back_mantle'].includes(p.name))).toEqual([]);
+  const feet = project.parts.filter(p => p.name.endsWith('_foot'));
+  expect(feet).toHaveLength(4);
+  for (const foot of feet) expect(foot.geometry.size[1]).toBeLessThanOrEqual(0.05);
+  expect(createCreature('vulpine', { shell: false }).shells ?? []).toEqual([]);
+
+  const built = buildScene(project);
+  try {
+    const meshes: string[] = [];
+    built.root.traverse(o => { if (o instanceof SkinnedMesh) meshes.push(o.name); });
+    expect(meshes.filter(m => !/^leg_.*_(ankle_fur|foot|toe_\d|claw_\d)$/.test(m)).sort()).toEqual([
+      'breech_tuft_L', 'breech_tuft_R', 'cheek_tuft_L', 'cheek_tuft_R', 'cheek_tuft_low_L', 'cheek_tuft_low_R',
+      'chest_ruff', 'chest_tuft_L', 'chest_tuft_R', 'ear_L', 'ear_R', 'ear_inner_L', 'ear_inner_R',
+      'eye_L', 'eye_R', 'eye_glint_L', 'eye_glint_R', 'nose', 'scruff_tuft_L', 'scruff_tuft_R', 'skin',
+      'tail_tuft_L', 'tail_tuft_R',
+    ]);
+    for (const leg of ['leg_L_front', 'leg_R_front', 'leg_L_rear', 'leg_R_rear']) {
+      expect(meshes).toContain(`${leg}_foot`);
+      for (let d = 0; d < 4; d++) {
+        expect(meshes).toContain(`${leg}_toe_${d}`);
+        expect(meshes).toContain(`${leg}_claw_${d}`);
+      }
+    }
+  } finally { built.dispose(); }
+});
+
 it('rejects an unknown gait name', () => {
   expect(() => createCreature('vulpine', { gaits: ['walk', 'canter'] })).toThrow(/Unknown vulpine gait: canter/);
 });
 
 for (const species of ['equine', 'vulpine'] as const) {
-  it(`${species} has anatomical fore and hind chains and both walk and trot`, () => {
+  it(`${species} has anatomical fore and hind chains and expected default clips`, () => {
     const project = createCreature(species);
-    expect(project.clips.map(c => c.name)).toEqual(['walk', 'trot']);
+    expect(project.clips.map(c => c.name)).toEqual(species === 'vulpine' ? ['walk', 'trot', 'gallop', 'idle', 'pounce'] : ['walk', 'trot']);
     for (const side of ['L', 'R']) for (const front of [true, false]) {
       const prefix = `leg_${side}_${front ? 'front' : 'rear'}`;
       const joints = front ? ['shoulder', 'elbow', species === 'equine' ? 'carpus' : 'wrist'] : ['hip', 'stifle', 'hock'];
@@ -304,7 +336,7 @@ for (const species of ['equine', 'vulpine'] as const) {
           if (!front) expect(distalBend).toBeLessThan(-0.3);
           else expect(distalBend).toBeGreaterThan(species === 'equine' ? -0.04 : -0.20);
         }
-        for (const mesh of [...built.objects.values()].filter(m => /_foot$/.test(m.name)) as SkinnedMesh[]) {
+        for (const mesh of [...built.objects.values()].filter(m => /_(ankle_fur|foot|toe_\d|claw_\d)$/.test(m.name)) as SkinnedMesh[]) {
           const attribute = mesh.geometry.getAttribute('position');
           for (let i = 0; i < attribute.count; i++) {
             const vertex = mesh.applyBoneTransform(i, new Vector3().fromBufferAttribute(attribute, i)).applyMatrix4(mesh.matrixWorld);
@@ -327,3 +359,89 @@ for (const species of ['equine', 'vulpine'] as const) {
     } finally { built.dispose(); }
   });
 }
+
+it('vulpine idle keeps all four paws planted while breathing, scanning the head and swaying the brush', () => {
+  const project = createCreature('vulpine', { gaits: ['idle'] });
+  const built = buildScene(project);
+  try {
+    const clip = built.clips[0], mixer = new AnimationMixer(built.root);
+    mixer.clipAction(clip).play();
+    const feet = [...built.bones.values()].filter(b => b.name.endsWith('_paw'));
+    const rest = feet.map(b => b.getWorldPosition(new Vector3()));
+    const head = built.bones.get('head')!;
+    const tail = built.bones.get('tail')!;
+    const root = built.bones.get('root')!;
+    let minYaw = 0, maxYaw = 0, maxTailYaw = 0, maxRootY = 0;
+    for (let frame = 0; frame <= 240; frame++) {
+      mixer.setTime((frame / 240) * clip.duration); built.root.updateMatrixWorld(true);
+      feet.forEach((foot, i) => {
+        const p = foot.getWorldPosition(new Vector3());
+        expect(p.distanceTo(rest[i])).toBeLessThan(0.0005);
+      });
+      const hq = head.quaternion;
+      const yaw = 2 * Math.atan2(hq.y, hq.w);
+      minYaw = Math.min(minYaw, yaw); maxYaw = Math.max(maxYaw, yaw);
+      maxTailYaw = Math.max(maxTailYaw, Math.abs(2 * Math.atan2(tail.quaternion.y, tail.quaternion.w)));
+      maxRootY = Math.max(maxRootY, root.position.y);
+    }
+    expect(maxYaw).toBeGreaterThan(0.18);
+    expect(minYaw).toBeLessThan(-0.18);
+    expect(maxTailYaw).toBeGreaterThan(0.10);
+    expect(maxRootY).toBeGreaterThan(0.015);
+    mixer.setTime(0); built.root.updateMatrixWorld(true);
+    const start = feet.map(b => b.getWorldPosition(new Vector3()));
+    mixer.setTime(clip.duration * (1 - 1e-7)); built.root.updateMatrixWorld(true);
+    feet.forEach((b, i) => expect(b.getWorldPosition(new Vector3()).distanceTo(start[i])).toBeLessThan(1e-5));
+  } finally { built.dispose(); }
+});
+
+it('vulpine pounce crouches, leaps through a nose-up to nose-down airborne arc, lands forepaws first and clears the floor', () => {
+  const project = createCreature('vulpine', { gaits: ['pounce'] });
+  const built = buildScene(project);
+  try {
+    const clip = built.clips[0], mixer = new AnimationMixer(built.root);
+    mixer.clipAction(clip).play();
+    const frontFeet = ['leg_L_front_paw', 'leg_R_front_paw'].map(n => built.bones.get(n)!);
+    const rearFeet = ['leg_L_rear_paw', 'leg_R_rear_paw'].map(n => built.bones.get(n)!);
+    const allFeet = [...frontFeet, ...rearFeet];
+    const restY = allFeet.map(b => b.getWorldPosition(new Vector3()).y);
+    const root = built.bones.get('root')!;
+    const pawMeshes = [...built.objects.values()].filter(m => /_(ankle_fur|foot|toe_\d|claw_\d)$/.test(m.name)) as SkinnedMesh[];
+    let minRootY = 0, maxRootY = 0, minPitch = 0, maxPitch = 0, airborne = 0, maxFootRise = 0;
+    let frontLandFrame = -1, rearLandFrame = -1;
+    let wasAirborne = false;
+    for (let frame = 0; frame <= 240; frame++) {
+      mixer.setTime((frame / 240) * clip.duration); built.root.updateMatrixWorld(true);
+      minRootY = Math.min(minRootY, root.position.y);
+      maxRootY = Math.max(maxRootY, root.position.y);
+      const q = root.getWorldQuaternion(new Quaternion());
+      const pitch = 2 * Math.atan2(q.x, q.w);
+      minPitch = Math.min(minPitch, pitch); maxPitch = Math.max(maxPitch, pitch);
+      const rises = allFeet.map((b, i) => b.getWorldPosition(new Vector3()).y - restY[i]);
+      for (const r of rises) expect(r).toBeGreaterThanOrEqual(-0.0005);
+      maxFootRise = Math.max(maxFootRise, ...rises);
+      if (rises.every(r => r > 0.05)) { airborne++; wasAirborne = true; }
+      if (wasAirborne && frontLandFrame < 0 && rises[0] < 0.003 && rises[1] < 0.003) frontLandFrame = frame;
+      if (wasAirborne && rearLandFrame < 0 && rises[2] < 0.003 && rises[3] < 0.003) rearLandFrame = frame;
+      for (const mesh of pawMeshes) {
+        const pos = mesh.geometry.getAttribute('position');
+        for (let i = 0; i < pos.count; i++) {
+          const v = mesh.applyBoneTransform(i, new Vector3().fromBufferAttribute(pos, i)).applyMatrix4(mesh.matrixWorld);
+          expect(v.y).toBeGreaterThanOrEqual(-0.001);
+        }
+      }
+    }
+    expect(minRootY).toBeLessThan(-0.07);
+    expect(maxRootY).toBeGreaterThan(0.25);
+    expect(maxFootRise).toBeGreaterThan(0.25);
+    expect(airborne).toBeGreaterThan(240 * 0.28);
+    expect(minPitch).toBeLessThan(-0.18);
+    expect(maxPitch).toBeGreaterThan(0.18);
+    expect(frontLandFrame).toBeGreaterThan(0);
+    expect(rearLandFrame).toBeGreaterThan(frontLandFrame);
+    mixer.setTime(0); built.root.updateMatrixWorld(true);
+    const start = allFeet.map(b => b.getWorldPosition(new Vector3()));
+    mixer.setTime(clip.duration * (1 - 1e-7)); built.root.updateMatrixWorld(true);
+    allFeet.forEach((b, i) => expect(b.getWorldPosition(new Vector3()).distanceTo(start[i])).toBeLessThan(1e-5));
+  } finally { built.dispose(); }
+});

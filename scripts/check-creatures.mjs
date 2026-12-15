@@ -29,7 +29,8 @@ try {
     const gltf = await new GLTFLoader().parseAsync(bytes.slice().buffer, '');
     const skins = [], bones = [];
     gltf.scene.traverse(object => { if (object instanceof SkinnedMesh) skins.push(object); if (object.isBone) bones.push(object); });
-    assert.equal(skins.length, project.parts.filter(part => part.binding).length);
+    const shelled = new Set((project.shells ?? []).flatMap(shell => [...shell.parts, ...(shell.cut ?? [])]));
+    assert.equal(skins.length, project.parts.filter(part => part.binding && !shelled.has(part.name)).length + (project.shells?.length ?? 0));
     assert.equal(bones.length, project.bones.length);
     assert.equal(bones.filter(bone => /^leg_.*_(hip|shoulder|coxa)$/.test(bone.name)).length, creatureInfo[kind].legs);
     if (kind === 'arachnid') {

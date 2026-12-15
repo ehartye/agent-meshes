@@ -7,7 +7,9 @@ import type { Material, MeshPhysicalMaterial, MeshStandardMaterial, Object3D } f
  */
 export function materialKey(material: Material): string {
   const m = material as MeshStandardMaterial & Partial<MeshPhysicalMaterial>;
-  return JSON.stringify([m.type, m.name, m.color?.getHexString(), m.vertexColors, m.metalness, m.roughness, m.transparent, m.opacity, m.transmission ?? 0, m.ior ?? 1.5, m.side, m.alphaTest, m.emissive?.getHexString(), m.emissiveIntensity]);
+  const mapKey = m.map?.userData?.furTextureId ?? m.map?.uuid ?? null;
+  const normalKey = m.normalMap?.userData?.furTextureId ?? m.normalMap?.uuid ?? null;
+  return JSON.stringify([m.type, m.name, m.color?.getHexString(), m.vertexColors, m.metalness, m.roughness, m.transparent, m.opacity, m.transmission ?? 0, m.ior ?? 1.5, m.side, m.alphaTest, m.emissive?.getHexString(), m.emissiveIntensity, mapKey, normalKey]);
 }
 
 /**
